@@ -1,0 +1,15 @@
+{
+  "name": "collab-monitor",
+  "display_name": "Agent Collaboration Monitor",
+  "version": "1.0.0",
+  "description": "Local human-in-the-loop collaboration controls and telemetry guidance for Antigravity, PAL MCP, Codex, and DeepSeek workflows.",
+  "skills": [
+    {
+      "name": "collab-monitor",
+      "path": "skills/collab-monitor/SKILL.md",
+      "description": "Check the local ACM gate and pending directives before each agent phase."
+    }
+  ],
+  "runtime_dependencies": [],
+  "activation": "opt-in"
+}

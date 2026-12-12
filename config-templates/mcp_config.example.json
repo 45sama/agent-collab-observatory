@@ -1,0 +1,18 @@
+{
+  "mcpServers": {
+    "pal": {
+      "command": "__PYTHON_EXE__",
+      "args": [
+        "__PAL_ROOT__/server.py"
+      ],
+      "env": {
+        "CLI_CLIENTS_CONFIG_PATH": "__PAL_ROOT__/custom_cli_clients",
+        "CUSTOM_MODELS_CONFIG_PATH": "__PAL_ROOT__/custom_models_deepseek.json",
+        "LOG_LEVEL": "INFO",
+        "LOCALE": "zh-CN",
+        "PYTHONIOENCODING": "utf-8",
+        "PYTHONUTF8": "1"
+      }
+    }
+  }
+}

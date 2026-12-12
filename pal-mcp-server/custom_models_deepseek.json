@@ -1,0 +1,36 @@
+{
+  "models": [
+    {
+      "model_name": "deepseek-flash",
+      "aliases": [
+        "ds-flash",
+        "deepseek"
+      ],
+      "context_window": 128000,
+      "max_output_tokens": 32768,
+      "supports_extended_thinking": false,
+      "supports_json_mode": true,
+      "supports_function_calling": true,
+      "supports_images": false,
+      "max_image_size_mb": 0.0,
+      "description": "DeepSeek Flash via official DeepSeek OpenAI-compatible API (fast & economical)",
+      "intelligence_score": 14
+    },
+    {
+      "model_name": "deepseek-v4-pro",
+      "aliases": [
+        "ds-pro",
+        "v4-pro"
+      ],
+      "context_window": 128000,
+      "max_output_tokens": 65536,
+      "supports_extended_thinking": true,
+      "supports_json_mode": true,
+      "supports_function_calling": true,
+      "supports_images": false,
+      "max_image_size_mb": 0.0,
+      "description": "DeepSeek V4 Pro via official DeepSeek OpenAI-compatible API (deep reasoning & review)",
+      "intelligence_score": 18
+    }
+  ]
+}

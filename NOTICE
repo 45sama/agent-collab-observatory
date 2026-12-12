@@ -1,0 +1,27 @@
+Agent Collab Suite
+Licensed under the Apache License, Version 2.0.
+
+This repository bundles and extends the following third-party open-source software:
+
+1. PAL MCP Server (pal-mcp-server/)
+   - Upstream Repository: https://github.com/BeehiveInnovations/pal-mcp-server
+   - Upstream Commit: 7afc7c1cc96e23992c8f105f960132c657883bb1
+   - License: Apache License, Version 2.0 (see pal-mcp-server/LICENSE)
+   - Modifications made in this distribution:
+     * Modified `pal-mcp-server/providers/openai_compatible.py`:
+       Extended `_extract_usage()` to extract cache-read/cache-miss/reasoning token counts
+       and added fail-safe numeric-only telemetry logging to `logs/provider_usage.jsonl`
+       (never logs prompts, completions, headers, or API keys).
+     * Added `pal-mcp-server/bin/codex_shim.py`:
+       Windows dynamic locator shim for OpenAI Codex CLI (`codex.exe`) with optional
+       ephemeral `codex_run_override.json` support that strictly preserves `--sandbox` flags.
+     * Added `pal-mcp-server/custom_models_deepseek.json`:
+       DeepSeek OpenAI-compatible model capability definitions (`deepseek-flash`, `deepseek-v4-pro`).
+     * Added `pal-mcp-server/custom_cli_clients/codex.example.json`:
+       Sanitized Codex CLI client template for PAL `clink`.
+
+2. Agent Collab Monitor (monitor/), Scripts (scripts/), Config Templates (config-templates/), and Documentation (docs/)
+   - Original components created for local multi-agent telemetry visualization,
+     collapsible per-model context & quota inspection, timeline pagination, and opt-in
+     human-in-the-loop control.
+   - Licensed under the Apache License, Version 2.0 (see root LICENSE).

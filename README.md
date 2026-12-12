@@ -1,2 +1,137 @@
-# agent-collab-observatory
-Local-first multi-agent collaboration suite &amp; real-time observatory for Gemini, Codex CLI, DeepSeek &amp; PAL MCP — zero frontend dependencies, per-model quota/context focus deck, paginated timeline &amp; official DeepSeek balance tracking. 本地优先的多 Agent 协作与实时可视化观测台。
+# Agent Collab Observatory · 多 Agent 协作与可视化观测套件
+
+[![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
+[![Python](https://img.shields.io/badge/Python-3.11%2B-3776ab.svg)](https://www.python.org/)
+[![Zero Frontend Deps](https://img.shields.io/badge/Monitor-Zero%203rd--Party%20Deps-10b981.svg)](monitor/README.md)
+
+一套**本地优先、零外传日志、开箱即用**的多模型 Agent 协作与实时可视化观测套件：
+
+- **多模型编排层（`pal-mcp-server/`）**：基于上游 Apache-2.0 开源项目 [BeehiveInnovations/pal-mcp-server](https://github.com/BeehiveInnovations/pal-mcp-server)，集成 Windows Codex CLI 动态定位脚本（`codex_shim.py`）、DeepSeek 官方模型配置，以及纯数值、故障隔离的 `provider_usage.jsonl` 用量采集钩子。
+- **协作观测台（`monitor/`）**：纯 Python 标准库后端 + 原生 HTML/CSS/JS 前端（零第三方运行时依赖、支持直接双击 `file://` 离线演示与拖拽日志解析），把 **Gemini / Antigravity**、**Codex CLI**、**DeepSeek** 与 **PAL MCP** 的上下文窗口、额度/官方余额、Token 趋势与协作时间线汇总到同一界面。
+
+---
+
+## 界面预览
+
+### 深色模式 · 多模型总览（收束切换条 + 三模型对比 + 用量趋势）
+![深色模式总览](docs/screenshots/dashboard-dark.png)
+
+### 浅色模式 · DeepSeek 聚焦视图（官方余额明细 + 上下文窗口 + 用量明细）
+![浅色模式 DeepSeek 聚焦视图](docs/screenshots/dashboard-light-deepseek.png)
+
+---
+
+## 核心特性
+
+### 1. 模型额度与上下文「收束 + 按需点选」
+- 顶部常驻一条紧凑速览条（**全部 / Gemini / Codex / DeepSeek**），点击任意模型即可聚焦查看其 **上下文窗口占用**、**额度或账户余额**、**输入/缓存命中率/输出/推理明细**。
+- 支持一键 **收起 / 展开**，收起后仅保留单行速览条，将屏幕空间让给图表与时间线；折叠状态下点击任一模型自动展开对应视图。
+
+### 2. 诚实透明的多源遥测（不造假、不重复统计）
+- **Gemini（Antigravity）**：解析本地 `transcript.jsonl`（严格按 `\n` 切分，兼容字符串内的 Unicode 行分隔符），最新轮上下文以 `input_tokens + cache_read_tokens` 估算并标明「无本地额度 API」。
+- **Codex CLI**：解析 `~/.codex/sessions/**/*.jsonl` 与 `archived_sessions`，去重 `token_count` 累计帧，正确处理 Responses 口径下 `input_tokens` 已含 `cached_input_tokens` 与推理 Token 归属，实时展示 `model_context_window` 与 `rate_limits.primary` 窗口采样及重置倒计时。
+- **DeepSeek**：
+  - **官方余额直连**：后端仅在内存中读取 `.env` 密钥，严格校验并仅请求官方 `https://api.deepseek.com/user/balance`（禁重定向、防 SSRF、永不向前端或日志泄露 Key），带 60 秒 TTL 缓存与 5 秒手动刷新冷却。
+  - **上下文与 Token 用量**：通过 PAL 的数值型 `provider_usage.jsonl` 钩子记录 `input_tokens` / `cache_read_tokens` / `output_tokens` / `reasoning_tokens` / `context_window`（默认 `128k`），支持离线拖拽导入。
+
+### 3. 顺手的交互与双主题
+- **协作路径条**：点击 `Gemini` / `PAL MCP` / `Codex` / `DeepSeek` 节点直接筛选下方时间线。
+- **独立滚动 + 分页时间线**：支持按事件类别/代理/关键字（`/` 快捷键）筛选、独立纵向滚动视口、每页 `20 / 30 / 50 / 100` 条切换与页码直跳、右侧抽屉详情与一键复制。
+- **深色 / 浅色双主题**：Canvas 趋势图随主题自动重绘，侧栏与图表均可一键收起并记住偏好。
+- **人工干预控制台（可选接管）**：提供指令队列（`Ctrl+Enter` 快捷下发）、窗口预算设置与 JSON 导出；如需网页硬暂停或核验 PID 强停本地 Codex，可按需接入 `monitor/hooks/pal_codex_bridge.py`。
+
+---
+
+## 目录结构
+
+```text
+agent-collab-observatory/
+├── LICENSE                         # Apache License 2.0
+├── NOTICE                          # 上游 PAL 署名与修改清单（Apache-2.0 合规）
+├── README.md
+├── config-templates/               # 无密钥的配置模板（.env / codex.json / mcp_config）
+├── docs/
+│   ├── ARCHITECTURE.md             # 完整架构、日志 schema、安全与 API 契约
+│   ├── MULTI_AGENT_WORKFLOW.md     # 多 Agent 协作分工与开场提示词模板
+│   └── screenshots/                # 演示模式截图（无个人隐私数据）
+├── scripts/
+│   ├── setup_pal_configs.ps1       # 一键按本机路径生成 PAL 本地配置（Windows）
+│   └── start_monitor.bat           # 双击启动协作观测台（Windows）
+├── monitor/                        # 协作观测台（Python 标准库 + 原生 Web，零三方依赖）
+│   ├── server/                     # 回环鉴权 HTTP/SSE 服务、日志解析、DeepSeek 余额服务
+│   ├── web/                        # 前端页面、深浅双主题样式、Canvas 图表与离线解析
+│   ├── hooks/                      # 可选 Codex 桥接与门禁拦截器
+│   └── plugin/                     # 可选协作 Skill 模板
+└── pal-mcp-server/                 # 上游 PAL MCP Server (Apache-2.0) + 扩展钩子与 Windows Shim
+```
+
+---
+
+## 快速开始
+
+### 方式一：仅体验 / 运行协作观测台（零依赖，10 秒启动）
+
+- **离线演示模式**：直接用浏览器打开 `monitor/web/index.html`，即可体验完整界面，也支持直接拖拽本地 `.jsonl` / `.log` 文件进行浏览器端离线解析。
+- **本地实时模式（Windows）**：双击 `scripts/start_monitor.bat`，或在终端执行：
+
+```powershell
+.\monitor\start_monitor.ps1
+```
+
+- **本地实时模式（macOS / Linux / 通用 Python 3.11+）**：
+
+```bash
+cd monitor
+python -m server.app --port 8765 --open-browser
+```
+
+> 默认自动关联同级 `../pal-mcp-server` 目录；也可用环境变量 `ACM_PAL_ROOT` 或 `--pal-log` / `--pal-env` / `--provider-usage-log` 自定义路径。
+
+---
+
+### 方式二：完整部署多 Agent 协作（PAL MCP + Codex + DeepSeek + 观测台）
+
+#### 1. 安装 PAL Python 依赖（建议虚拟环境）
+
+```powershell
+cd pal-mcp-server
+python -m venv .venv
+.\.venv\Scripts\pip install -r requirements.txt
+```
+
+#### 2. 生成本机配置文件
+
+```powershell
+# 在仓库根目录运行，自动替换本机路径生成 codex.json、.env 与 mcp_config.local.json
+.\scripts\setup_pal_configs.ps1
+```
+
+#### 3. 填入你的 API Key（可选，用于 DeepSeek）
+
+编辑生成的 `pal-mcp-server/.env`（已在 `.gitignore` 中排除，**切勿提交到 Git**），填入你的 `CUSTOM_API_KEY`。如仅通过 `clink` 调用本机已登录的 Codex CLI，可暂不填 Key。
+
+#### 4. 将 MCP 配置接入你的 IDE / Antigravity
+
+把 `config-templates/mcp_config.local.json` 中的 `pal` 节点合并进你的 MCP 配置文件（例如 `~/.gemini/config/mcp_config.json`），重启 IDE 即可生效。
+
+#### 5. 启动观测台并开始协作
+
+双击 `scripts/start_monitor.bat` 打开 `http://127.0.0.1:8765/`，协作提示词模板见 [docs/MULTI_AGENT_WORKFLOW.md](docs/MULTI_AGENT_WORKFLOW.md)。
+
+---
+
+## 安全与隐私设计
+
+- **仅回环监听**：观测台后端强制只绑定 `127.0.0.1` / `localhost`，拒绝任何非回环地址。
+- **一次性会话令牌**：每次启动生成 256-bit 随机令牌，仅通过 URL `#token=` 片段传入浏览器并立即写入当前标签页 `sessionStorage` 后擦除 URL；所有 `/api/*` 请求必须携带 `X-ACM-Token` 请求头并校验 `Origin`。
+- **严格 CSP 与零 XSS 面**：响应强制 `Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' ...`；前端零 `innerHTML`、零内联脚本/样式、原型链污染防护。
+- **自动凭据脱敏**：前后端统一对 `sk-...`、`AIza...`、`Bearer ...`、`api_key` 等敏感字段脱敏；DeepSeek 余额服务严格限制目标主机为 `https://api.deepseek.com` 并禁用重定向。
+- **不自动改动全局配置**：默认只读本地日志；`codex_run_override.json` 写入需显式传入 `--enable-shim-sync`。
+
+---
+
+## 开源协议与致谢
+
+- 本仓库整体采用 **Apache License 2.0** 协议开源，详见 [LICENSE](LICENSE) 与 [NOTICE](NOTICE)。
+- `pal-mcp-server/` 目录打包并扩展了上游优秀开源项目 **[BeehiveInnovations/pal-mcp-server](https://github.com/BeehiveInnovations/pal-mcp-server)**（Apache-2.0，基线提交 `7afc7c1`），所有修改均已在 `NOTICE` 及对应源码头部标注。
+- 详细架构与数据契约请参阅 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)。

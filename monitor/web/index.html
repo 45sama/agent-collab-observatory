@@ -1,0 +1,472 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark light">
+  <title>协作观测台 · Agent Collab Monitor</title>
+  <link rel="icon" type="image/svg+xml" href="favicon.svg">
+  <link rel="stylesheet" href="styles.css">
+  <script defer src="js/namespace.js"></script>
+  <script defer src="js/demo_data.js"></script>
+  <script defer src="js/parser_client.js"></script>
+  <script defer src="js/api_client.js"></script>
+  <script defer src="js/charts.js"></script>
+  <script defer src="js/app.js"></script>
+</head>
+<body>
+  <header class="topbar" id="top">
+    <div class="topbar-inner">
+      <div class="topbar-left">
+        <a class="brand" href="#top" aria-label="协作观测台首页">
+          <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span>
+          <span class="brand-title">协作观测台</span>
+        </a>
+        <div class="status-pill" id="status-pill" title="本地遥测连接状态与最后更新时间">
+          <span class="live-indicator" id="connection-dot"></span>
+          <span id="mode-label">演示数据</span>
+          <span class="status-sep" aria-hidden="true">·</span>
+          <span class="mono" id="clock-label">本地快照</span>
+        </div>
+      </div>
+
+      <div class="topbar-sessions" aria-label="会话切换">
+        <div class="session-group">
+          <label for="ag-session">Gemini</label>
+          <select id="ag-session" class="session-select session-select-wide" aria-label="Antigravity 会话"><option value="">演示会话</option></select>
+        </div>
+        <div class="session-group">
+          <label for="codex-session">Codex</label>
+          <select id="codex-session" class="session-select" aria-label="Codex Rollout 会话"><option value="">演示会话</option></select>
+        </div>
+      </div>
+
+      <div class="top-actions">
+        <button class="toolbar-btn" id="import-button" type="button" title="导入本地 JSONL / LOG 文件（也支持直接拖拽到页面）">
+          <svg class="ui-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.5v8M4.8 5.7 8 2.5l3.2 3.2M2.5 11.5v1.5a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1v-1.5"/></svg>
+          <span class="btn-label">导入</span>
+        </button>
+        <input id="file-picker" class="visually-hidden" type="file" accept=".jsonl,.log,application/json,text/plain" multiple>
+        <button class="toolbar-btn icon-only" id="theme-toggle" type="button" aria-label="切换浅色或深色主题" title="切换浅色 / 深色主题">
+          <svg class="ui-icon icon-sun" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="3"/><path d="M8 1.5v1.6M8 12.9v1.6M1.5 8h1.6M12.9 8h1.6M3.4 3.4l1.1 1.1M11.5 11.5l1.1 1.1M12.6 3.4l-1.1 1.1M4.5 11.5l-1.1 1.1"/></svg>
+          <svg class="ui-icon icon-moon" viewBox="0 0 16 16" aria-hidden="true"><path d="M13 9.7A5.4 5.4 0 0 1 6.3 3a5.5 5.5 0 1 0 6.7 6.7Z"/></svg>
+        </button>
+        <button class="toolbar-btn sidebar-toggle active" id="toggle-sidebar" type="button" aria-expanded="true" aria-controls="control-panel" title="展开或收起人工干预侧栏">
+          <span class="sidebar-dot" id="sidebar-dot" aria-hidden="true"></span>
+          <span class="btn-label">干预</span>
+          <span class="mini-badge hidden" id="sidebar-badge">0</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <div class="app-shell">
+    <div id="source-banner" class="notice-banner" role="status">
+      <span class="notice-symbol" aria-hidden="true">i</span>
+      <span id="source-message">演示快照 · 示例遥测不代表实时账户额度。</span>
+      <div class="notice-actions">
+        <button class="text-button hidden" id="exit-import-button" type="button">返回默认视图</button>
+        <button class="text-button hidden" id="unlock-button" type="button">输入会话令牌</button>
+      </div>
+    </div>
+
+    <form id="token-bar" class="token-bar hidden" autocomplete="off">
+      <label class="visually-hidden" for="token-input">本地会话令牌</label>
+      <input id="token-input" type="password" placeholder="粘贴启动器输出 URL 中 #token= 后的令牌（仅存当前标签页）" spellcheck="false">
+      <button class="button button-primary" type="submit">连接</button>
+      <button class="button button-subtle" id="token-cancel" type="button">取消</button>
+    </form>
+
+    <main class="layout-grid" id="layout-grid">
+      <section class="main-column" aria-label="协作遥测">
+        <section class="model-deck" id="model-deck" aria-label="模型额度与上下文">
+          <div class="deck-bar">
+            <div class="deck-tabs" role="tablist" aria-label="选择模型视图">
+              <button class="deck-tab active" data-model-tab="all" type="button" role="tab" aria-selected="true" aria-controls="deck-body">
+                <span class="deck-tab-name">全部</span><span class="deck-glance" id="deck-glance-all">模型总览</span>
+              </button>
+              <button class="deck-tab" data-model-tab="gemini" type="button" role="tab" aria-selected="false" aria-controls="deck-body">
+                <span class="deck-tab-name"><i class="agent-dot sky-dot"></i>Gemini</span><span class="deck-glance" id="deck-glance-gemini">上下文 —</span>
+              </button>
+              <button class="deck-tab" data-model-tab="codex" type="button" role="tab" aria-selected="false" aria-controls="deck-body">
+                <span class="deck-tab-name"><i class="agent-dot green-dot"></i>Codex</span><span class="deck-glance" id="deck-glance-codex">上下文 · 额度 —</span>
+              </button>
+              <button class="deck-tab" data-model-tab="deepseek" type="button" role="tab" aria-selected="false" aria-controls="deck-body">
+                <span class="deck-tab-name"><i class="agent-dot violet-dot"></i>DeepSeek</span><span class="deck-glance" id="deck-glance-deepseek">余额 · 上下文 —</span>
+              </button>
+            </div>
+            <div class="deck-actions">
+              <button class="button button-subtle deck-refresh hidden" id="refresh-deepseek-balance" type="button">刷新余额</button>
+              <button class="ghost-btn" id="toggle-deck" type="button" aria-expanded="true" aria-controls="deck-body">收起</button>
+            </div>
+          </div>
+
+          <div class="deck-body" id="deck-body">
+            <div class="deck-view" id="deck-view-all">
+              <div class="deck-summary-grid">
+                <button class="deck-summary-card deck-gemini" data-model-card="gemini" type="button">
+                  <span class="deck-card-head"><span><i class="agent-dot sky-dot"></i> Gemini</span><b id="all-gemini-context">上下文 —</b></span>
+                  <progress id="meter-all-gemini" class="kpi-meter meter-sky" max="100" value="0" aria-label="Gemini 上下文占用"></progress>
+                  <span class="deck-card-foot"><span id="all-gemini-window">窗口 —</span><span id="all-gemini-quota">额度由服务提供方管理</span></span>
+                </button>
+                <button class="deck-summary-card deck-codex" data-model-card="codex" type="button">
+                  <span class="deck-card-head"><span><i class="agent-dot green-dot"></i> Codex</span><b id="all-codex-context">上下文 —</b></span>
+                  <progress id="meter-all-codex" class="kpi-meter meter-green" max="100" value="0" aria-label="Codex 上下文占用"></progress>
+                  <span class="deck-card-foot"><span id="all-codex-window">窗口 —</span><span id="all-codex-quota">额度 —</span></span>
+                </button>
+                <button class="deck-summary-card deck-deepseek" data-model-card="deepseek" type="button">
+                  <span class="deck-card-head"><span><i class="agent-dot violet-dot"></i> DeepSeek</span><b id="all-deepseek-context">上下文 —</b></span>
+                  <progress id="meter-all-deepseek" class="kpi-meter meter-violet" max="100" value="0" aria-label="DeepSeek 上下文占用"></progress>
+                  <span class="deck-card-foot"><span id="all-deepseek-window">128k 窗口</span><span id="all-deepseek-balance">余额 —</span></span>
+                </button>
+              </div>
+            </div>
+
+            <div class="deck-view hidden" id="deck-view-focus">
+              <div class="deck-focus-heading">
+                <div><span class="deck-eyebrow">MODEL FOCUS</span><h3 id="focus-model-heading">Gemini</h3></div>
+                <span class="deck-focus-tag" id="focus-model-tag">本地遥测</span>
+              </div>
+              <div class="deck-focus-grid">
+                <article class="deck-detail-card">
+                  <div class="deck-detail-head"><span>上下文窗口</span><span class="deck-detail-kicker" id="focus-context-source">本地采样</span></div>
+                  <strong class="deck-detail-value" id="focus-context-value">—</strong>
+                  <progress id="meter-focus-context" class="kpi-meter meter-sky" max="100" value="0" aria-label="所选模型上下文窗口占用"></progress>
+                  <p class="deck-detail-note" id="focus-context-note">等待上下文采样</p>
+                  <span class="deck-detail-foot mono" id="focus-context-window">窗口 —</span>
+                </article>
+                <article class="deck-detail-card">
+                  <div class="deck-detail-head"><span>额度 / 余额</span><span class="deck-detail-kicker" id="focus-quota-state">—</span></div>
+                  <strong class="deck-detail-value" id="focus-quota-value">—</strong>
+                  <progress id="meter-focus-quota" class="kpi-meter meter-green hidden" max="100" value="0" aria-label="所选模型主额度使用率"></progress>
+                  <div class="deck-balance-breakdown" id="focus-quota-breakdown"></div>
+                  <p class="deck-detail-note" id="focus-quota-note">—</p>
+                  <button class="button button-subtle deck-card-refresh hidden" id="refresh-focus-balance" type="button">刷新余额</button>
+                </article>
+                <article class="deck-detail-card">
+                  <div class="deck-detail-head"><span>本次用量</span><span class="deck-detail-kicker" id="focus-usage-turns">—</span></div>
+                  <div class="deck-usage-list">
+                    <span>输入 <b id="focus-usage-input">—</b></span>
+                    <span>缓存命中 <b id="focus-usage-cache">—</b></span>
+                    <span>输出 <b id="focus-usage-output">—</b></span>
+                    <span>推理 <b id="focus-usage-reasoning">—</b></span>
+                  </div>
+                  <p class="deck-detail-note" id="focus-usage-note">基于本地采样记录</p>
+                </article>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section class="panel pipeline-bar" aria-label="协作路径与代理筛选">
+          <div class="pipeline-flow">
+            <button class="pipe-node pipe-gate" id="pipe-gate" type="button" title="点击定位人工门禁">
+              <i class="agent-dot green-dot" id="pipe-gate-dot"></i>
+              <span>门禁</span>
+              <b id="pipe-gate-text">运行中</b>
+            </button>
+            <span class="pipe-arrow" aria-hidden="true">→</span>
+            <button class="pipe-node" data-agent-filter="gemini" type="button" title="点击筛选 Gemini 事件">
+              <i class="agent-dot sky-dot"></i>
+              <span>Gemini</span>
+              <b class="mono" id="flow-gemini-count">0</b>
+            </button>
+            <span class="pipe-arrow" aria-hidden="true">→</span>
+            <button class="pipe-node" data-agent-filter="pal" type="button" title="点击筛选 PAL MCP 事件">
+              <i class="agent-dot blue-dot"></i>
+              <span>PAL MCP</span>
+              <b class="mono" id="flow-pal-count">0</b>
+            </button>
+            <span class="pipe-arrow" aria-hidden="true">→</span>
+            <button class="pipe-node" data-agent-filter="codex" type="button" title="点击筛选 Codex 事件">
+              <i class="agent-dot green-dot"></i>
+              <span>Codex</span>
+              <b class="mono" id="flow-codex-count">0</b>
+            </button>
+            <span class="pipe-sep" aria-hidden="true">·</span>
+            <button class="pipe-node pipe-subtle" data-agent-filter="deepseek" type="button" title="点击筛选 DeepSeek 事件">
+              <i class="agent-dot violet-dot"></i>
+              <span>DeepSeek</span>
+              <b class="mono" id="flow-deep-count">0</b>
+            </button>
+          </div>
+          <span class="pipeline-meta" id="topology-caption">等待本地会话事件</span>
+        </section>
+
+        <section class="panel analytics-panel" id="analytics-panel">
+          <div class="section-heading">
+            <div class="heading-left">
+              <h2>用量趋势</h2>
+              <div class="chart-key" aria-label="图例">
+                <span><i class="key-box key-input"></i>未缓存输入</span>
+                <span><i class="key-box key-cache"></i>缓存读取</span>
+                <span><i class="key-box key-output"></i>输出</span>
+                <span><i class="key-line"></i>累计</span>
+              </div>
+            </div>
+            <div class="heading-right">
+              <div class="segmented" role="group" aria-label="令牌图表范围">
+                <button class="segment active" data-series="all" type="button">合计</button>
+                <button class="segment" data-series="gemini" type="button">Gemini</button>
+                <button class="segment" data-series="codex" type="button">Codex</button>
+                <button class="segment" data-series="deepseek" type="button">DeepSeek</button>
+              </div>
+              <button class="ghost-btn" id="toggle-chart" type="button" aria-expanded="true" aria-controls="analytics-body">收起</button>
+            </div>
+          </div>
+
+          <div class="analytics-body" id="analytics-body">
+            <div class="token-chart-wrap" id="token-chart-wrap">
+              <canvas id="token-chart" aria-label="令牌使用堆叠柱与累计折线图"></canvas>
+              <div class="chart-tooltip hidden" id="chart-tooltip" role="status"></div>
+              <div class="chart-empty hidden" id="chart-empty">暂无可绘制的用量点</div>
+            </div>
+            <p class="honesty-note">Gemini 上下文按最新轮估算；Codex 额度来自本地 rollout 采样；DeepSeek 余额取自官方账户接口，上下文来自本地 provider usage 记录。</p>
+          </div>
+        </section>
+
+        <section class="panel timeline-panel">
+          <div class="section-heading timeline-heading">
+            <div class="heading-left">
+              <h2>协作时间线</h2>
+              <span class="count-pill" id="event-count">0</span>
+              <button class="active-filter-pill hidden" id="agent-filter-pill" type="button" title="点击清除代理筛选"></button>
+            </div>
+            <div class="timeline-tools">
+              <button class="warning-pill hidden" id="warning-button" type="button">解析告警 <b id="warning-count">0</b></button>
+              <button class="ghost-btn" id="sort-button" type="button">最新优先 ↓</button>
+            </div>
+          </div>
+
+          <div class="timeline-controls">
+            <div class="filter-list" id="filter-list" role="group" aria-label="按事件类别筛选">
+              <button class="filter-chip active" data-filter="all" type="button">全部</button>
+              <button class="filter-chip" data-filter="user" type="button">用户</button>
+              <button class="filter-chip" data-filter="model" type="button">模型</button>
+              <button class="filter-chip" data-filter="tool" type="button">工具</button>
+              <button class="filter-chip" data-filter="codex" type="button">Codex</button>
+              <button class="filter-chip" data-filter="deepseek" type="button">DeepSeek</button>
+              <button class="filter-chip" data-filter="pal" type="button">PAL</button>
+              <button class="filter-chip" data-filter="intervention" type="button">指令</button>
+            </div>
+            <label class="search-box">
+              <span class="search-icon" aria-hidden="true">⌕</span>
+              <input id="timeline-search" type="search" placeholder="搜索事件…" autocomplete="off">
+              <kbd>/</kbd>
+            </label>
+          </div>
+
+          <div class="timeline-list" id="timeline-list" aria-live="polite"></div>
+
+          <div class="timeline-footer">
+            <div class="timeline-meta">
+              <span id="timeline-summary">等待事件</span>
+              <button class="text-button" id="clear-search" type="button">重置筛选</button>
+            </div>
+            <nav class="timeline-pager" aria-label="时间线分页">
+              <select id="page-size" class="compact-select" aria-label="每页显示条数" title="每页显示条数">
+                <option value="20">20 / 页</option>
+                <option value="30" selected>30 / 页</option>
+                <option value="50">50 / 页</option>
+                <option value="100">100 / 页</option>
+              </select>
+              <div class="pager-controls">
+                <button class="pager-btn" id="page-first" type="button" aria-label="首页" title="首页">«</button>
+                <button class="pager-btn" id="page-prev" type="button" aria-label="上一页" title="上一页">‹</button>
+                <label class="pager-jump">
+                  <span>第</span>
+                  <input id="page-jump" class="pager-input mono" type="number" min="1" max="1" value="1" aria-label="跳转到指定页">
+                  <span>/ <b id="page-total" class="mono">1</b> 页</span>
+                </label>
+                <button class="pager-btn" id="page-next" type="button" aria-label="下一页" title="下一页">›</button>
+                <button class="pager-btn" id="page-last" type="button" aria-label="末页" title="末页">»</button>
+              </div>
+            </nav>
+          </div>
+        </section>
+      </section>
+
+      <aside class="control-column" id="control-panel" aria-label="人工干预面板">
+        <section class="panel control-panel">
+          <div class="gate-section">
+            <div class="control-header">
+              <h2>人工干预</h2>
+              <span class="control-status" id="gate-status"><i></i><b id="gate-status-label">运行中</b></span>
+            </div>
+
+            <div class="gate-inline-form">
+              <label class="visually-hidden" for="gate-reason">暂停原因（可选）</label>
+              <input id="gate-reason" class="text-input" type="text" maxlength="300" placeholder="暂停原因（可选，仅阻断新调用）">
+              <button class="button button-danger" id="gate-toggle-button" type="button">暂停门禁</button>
+            </div>
+
+            <div class="managed-strip" id="managed-strip">
+              <div class="managed-row">
+                <span class="managed-label"><i class="agent-dot green-dot" id="managed-dot"></i>受管 Codex</span>
+                <span class="managed-badge" id="managed-state">未运行</span>
+              </div>
+              <div class="managed-active-box hidden" id="managed-active-box">
+                <div class="managed-details mono" id="managed-details"></div>
+                <button class="button button-outline button-full" id="stop-button" type="button" disabled>停止受管进程</button>
+                <div class="stop-confirm hidden" id="stop-confirm">
+                  <p>核验 PID、启动时间与 <code>codex.exe</code> 身份后终止该进程？</p>
+                  <div class="confirm-actions">
+                    <button class="button button-danger" id="confirm-stop" type="button">确认停止</button>
+                    <button class="button button-subtle" id="cancel-stop" type="button">取消</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="rail-tabs" role="tablist" aria-label="控制面板分页">
+            <button class="rail-tab active" id="tab-directives" role="tab" aria-selected="true" aria-controls="panel-directives" type="button">
+              <span>指令队列</span>
+              <span class="count-pill small" id="pending-count">0</span>
+            </button>
+            <button class="rail-tab" id="tab-settings" role="tab" aria-selected="false" aria-controls="panel-settings" type="button">
+              <span>运行设置</span>
+            </button>
+          </div>
+
+          <div class="rail-panel" id="panel-directives" role="tabpanel" aria-labelledby="tab-directives">
+            <div class="directive-composer">
+              <label class="visually-hidden" for="directive-message">指令内容</label>
+              <textarea id="directive-message" rows="3" maxlength="2000" placeholder="输入约束、目标调整或审查意见（Ctrl+Enter 下发）"></textarea>
+              <div class="composer-selects">
+                <select id="directive-target" aria-label="目标代理" title="目标代理">
+                  <option value="all">全部代理</option>
+                  <option value="gemini">Gemini</option>
+                  <option value="codex">Codex</option>
+                  <option value="deepseek">DeepSeek</option>
+                </select>
+                <select id="directive-priority" aria-label="优先级" title="优先级">
+                  <option value="normal">常规</option>
+                  <option value="urgent">紧急</option>
+                  <option value="blocker">阻断</option>
+                </select>
+                <select id="directive-action" aria-label="动作类型" title="动作类型">
+                  <option value="note">备注</option>
+                  <option value="redirect">调整方向</option>
+                  <option value="approve">批准</option>
+                  <option value="reject">拒绝</option>
+                </select>
+              </div>
+              <div class="composer-foot">
+                <span class="char-count mono" id="char-count">0 / 2,000</span>
+                <button class="button button-primary" id="send-directive" type="button">加入队列 ↗</button>
+              </div>
+            </div>
+
+            <div class="queue-section">
+              <div class="queue-header">
+                <span class="sub-label">历史与待处理</span>
+                <select id="queue-filter" class="compact-select" aria-label="队列状态筛选">
+                  <option value="open">待处理</option>
+                  <option value="all">全部状态</option>
+                  <option value="pending">待确认</option>
+                  <option value="acknowledged">已确认</option>
+                  <option value="applied">已应用</option>
+                  <option value="dismissed">已忽略</option>
+                </select>
+              </div>
+              <div id="queue-list" class="queue-list"></div>
+            </div>
+          </div>
+
+          <div class="rail-panel hidden" id="panel-settings" role="tabpanel" aria-labelledby="tab-settings">
+            <div class="settings-form">
+              <div class="field-grid-2">
+                <label class="select-field">
+                  <span>Codex 模型</span>
+                  <select id="config-model">
+                    <option>gpt-6-luna</option>
+                    <option>gpt-5.6-luna</option>
+                    <option>gpt-5.6-terra</option>
+                    <option>gpt-reserve</option>
+                  </select>
+                </label>
+                <label class="select-field">
+                  <span>推理强度</span>
+                  <select id="config-effort">
+                    <option value="low">low</option>
+                    <option value="medium">medium</option>
+                    <option value="high">high</option>
+                    <option value="xhigh">xhigh</option>
+                    <option value="max">max</option>
+                  </select>
+                </label>
+              </div>
+
+              <label class="select-field">
+                <span>沙盒权限（只可维持或收紧）</span>
+                <select id="config-sandbox">
+                  <option value="read-only">read-only</option>
+                  <option value="workspace-write">workspace-write</option>
+                </select>
+              </label>
+
+              <div class="field-grid-2">
+                <label class="select-field">
+                  <span>Gemini 窗口上限</span>
+                  <input id="budget-context" class="number-input" type="number" min="1" max="50000000" step="1000">
+                </label>
+                <label class="select-field">
+                  <span>Codex 调用预算</span>
+                  <input id="budget-codex" class="number-input" type="number" min="1" max="10000" step="1">
+                </label>
+              </div>
+
+              <label class="select-field">
+                <span>DeepSeek 默认窗口上限（tokens）</span>
+                <input id="budget-deepseek" class="number-input" type="number" min="1" max="50000000" step="1000">
+              </label>
+
+              <div class="config-actions">
+                <button class="button button-primary" id="save-config" type="button">保存设置</button>
+                <button class="button button-subtle" id="export-json" type="button">导出 JSON</button>
+              </div>
+
+              <button class="button button-outline button-full hidden" id="shim-sync" type="button" disabled>同步 PAL shim（需显式启用）</button>
+
+              <p class="scope-note">
+                设置仅影响接入本地桥接器的后续调用，不修改全局配置；进行中的云端生成不会被门禁冻结。
+              </p>
+            </div>
+          </div>
+        </section>
+      </aside>
+    </main>
+
+    <footer class="app-footer">
+      <span>协作观测台 · 本地优先，不上传任何日志</span>
+      <span>支持直接拖拽 JSONL / LOG 文件离线查看</span>
+    </footer>
+  </div>
+
+  <div id="drop-overlay" class="drop-overlay hidden" aria-hidden="true">
+    <div class="drop-card">
+      <span>↓</span>
+      <b>释放日志文件开始解析</b>
+      <small>支持 JSONL · LOG · 单个文件不超过 20 MB</small>
+    </div>
+  </div>
+
+  <div class="drawer-backdrop hidden" id="drawer-backdrop"></div>
+  <aside class="event-drawer hidden" id="event-drawer" aria-label="事件详情" aria-modal="true" role="dialog">
+    <div class="drawer-header">
+      <div>
+        <h2 id="drawer-title">事件详情</h2>
+        <div class="drawer-subtitle mono" id="drawer-subtitle"></div>
+      </div>
+      <div class="drawer-header-actions">
+        <button class="ghost-btn" id="copy-drawer" type="button" title="复制脱敏后的事件详情">复制</button>
+        <button class="toolbar-btn icon-only" id="close-drawer" type="button" aria-label="关闭详情">×</button>
+      </div>
+    </div>
+    <div id="drawer-content" class="drawer-content"></div>
+  </aside>
+
+  <div id="toast-region" class="toast-region" aria-live="polite" aria-atomic="true"></div>
+</body>
+</html>

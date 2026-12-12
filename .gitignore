@@ -1,0 +1,34 @@
+# Secrets & local configs (NEVER commit)
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+pal-mcp-server/custom_cli_clients/codex.json
+pal-mcp-server/bin/codex_run_override.json
+config-templates/*.local.json
+
+# Runtime state & logs
+monitor/runtime/
+pal-mcp-server/logs/
+*.log
+*.jsonl
+
+# Python & virtual environments
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# OS & editor junk
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
+*.tmp
+*.bak
