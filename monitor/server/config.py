@@ -35,12 +35,19 @@ DEEPSEEK_MODELS_PATH = PAL_ROOT / "custom_models_deepseek.json"
 PROVIDER_USAGE_LOG = PAL_ROOT / "logs" / "provider_usage.jsonl"
 
 _REDACTIONS = (
+    (re.compile(r"-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY-----[\s\S]*?-----END (?:[A-Z0-9 ]+ )?PRIVATE KEY-----"), "-----BEGIN PRIVATE KEY-----***REDACTED***-----END PRIVATE KEY-----"),
+    (re.compile(r"-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY-----"), "-----BEGIN PRIVATE KEY-----***REDACTED***"),
+    (re.compile(r"(\bhttps?://)([^\s/:@]+):([^\s/@]+)@", re.I), r"\1***REDACTED***@"),
+    (re.compile(r"(\bBasic\s+)[A-Za-z0-9+/]{8,}={0,2}(?![A-Za-z0-9+/=])", re.I), r"\1***REDACTED***"),
+    (re.compile(r"(\bBearer\s+)[A-Za-z0-9._~+/=-]{12,}", re.I), r"\1***REDACTED***"),
+    (re.compile(r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b"), "eyJ***REDACTED***"),
+    (re.compile(r"\b(A(?:KIA|SIA))[0-9A-Z]{16}\b"), r"\1***REDACTED***"),
     (re.compile(r"sk-[A-Za-z0-9_-]{16,}"), "sk-***REDACTED***"),
     (re.compile(r"AIza[0-9A-Za-z_-]{20,}"), "AIza***REDACTED***"),
+    (re.compile(r"github_pat_[A-Za-z0-9_]{20,}"), "github_pat_***REDACTED***"),
     (re.compile(r"gh[pousr]_[A-Za-z0-9]{20,}"), "gh*_***REDACTED***"),
     (re.compile(r"xox[baprs]-[A-Za-z0-9-]{10,}"), "xox*-***REDACTED***"),
-    (re.compile(r"(Bearer\s+)[A-Za-z0-9._~+/=-]{16,}", re.I), r"\1***REDACTED***"),
-    (re.compile(r"\b(x-antigravity-csrf-token|api[_-]?key|access[_-]?token|refresh[_-]?token|auth[_-]?token|client[_-]?secret|secret|password)\b(\s*[:=]\s*[\"']?)([^\s\"',;}{]{6,})", re.I), r"\1\2***REDACTED***"),
+    (re.compile(r"((?:^|[\s\"'`,;{(\[&?])(?:[A-Za-z0-9_.-]*?)(?:x-antigravity-csrf-token|x-acm-token|api[_-]?key|access[_-]?token|refresh[_-]?token|auth[_-]?token|session[_-]?token|client[_-]?secret|csrf[_-]?token|private[_-]?key|secret|password|passwd))\b([\"']?\s*[:=]\s*[\"']?)([^\s\"',;})\]&]{4,})", re.I), r"\1\2***REDACTED***"),
 )
 
 
@@ -106,7 +113,7 @@ def read_jsonl(path: Path) -> tuple[list[dict[str, Any]], int, bool]:
             first_lf = data.find(b"\n")
             data = data[first_lf + 1 :] if first_lf >= 0 else b""
             rows, warnings, _ = parse_jsonl_bytes(data)
-            return rows, warnings + 1, True
+            return rows, warnings, True
         rows, warnings, truncated = parse_jsonl_bytes(data)
         return rows, warnings, truncated
     except (OSError, PermissionError):

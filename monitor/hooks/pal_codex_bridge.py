@@ -19,7 +19,13 @@ from typing import Any
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
-from server.control import gate_file_lock
+from server import config
+from server.control import gate_file_lock, _atomic_json as _shared_atomic_json
+
+try:
+    sys.stderr.reconfigure(errors="replace")
+except Exception:
+    pass
 
 MODELS = {"gpt-6-luna", "gpt-5.6-luna", "gpt-5.6-terra", "gpt-reserve"}
 EFFORTS = {"low", "medium", "high", "xhigh", "max"}
@@ -62,39 +68,11 @@ def _read_json(path: Path) -> dict[str, Any]:
 
 
 def _atomic_json(path: Path, data: dict[str, Any]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temp_name = None
-    try:
-        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", newline="\n", dir=path.parent,
-                                         prefix=".bridge-", suffix=".tmp", delete=False) as stream:
-            temp_name = stream.name
-            json.dump(data, stream, ensure_ascii=False, indent=2)
-            stream.write("\n")
-            stream.flush()
-            os.fsync(stream.fileno())
-        os.replace(temp_name, path)
-        temp_name = None
-    finally:
-        if temp_name:
-            try:
-                os.unlink(temp_name)
-            except OSError:
-                pass
+    _shared_atomic_json(path, data)
 
 
 def _redact(value: str) -> str:
-    patterns = [
-        (r"sk-[A-Za-z0-9_-]{16,}", "sk-***REDACTED***"),
-        (r"AIza[0-9A-Za-z_-]{20,}", "AIza***REDACTED***"),
-        (r"gh[pousr]_[A-Za-z0-9]{20,}", "gh*_***REDACTED***"),
-        (r"xox[baprs]-[A-Za-z0-9-]{10,}", "xox*-***REDACTED***"),
-        (r"(?i)(Bearer\s+)[A-Za-z0-9._~+/=-]{16,}", r"\1***REDACTED***"),
-        (r"(?i)\b(x-antigravity-csrf-token|api[_-]?key|access[_-]?token|refresh[_-]?token|auth[_-]?token|client[_-]?secret|secret|password)(\s*[:=]\s*[\"']?)([^\s\"',;}{]{6,})", r"\1\2***REDACTED***"),
-    ]
-    for pattern, replacement in patterns:
-        value = re.sub(pattern, replacement, value)
-    return value
-
+    return config.redact_text(value)
 
 def _append_jsonl(path: Path, row: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -148,13 +126,15 @@ def _extract_sandbox(args: list[str]) -> tuple[str | None, list[str]]:
     index = 0
     while index < len(args):
         token = args[index]
+        if token == "--":
+            result.extend(args[index:]); break
         if token in {"--sandbox", "-s"}:
             if index + 1 < len(args):
                 value = args[index + 1]
                 index += 2
                 continue
             value = ""
-        elif token.startswith("--sandbox="):
+        elif token.startswith("--sandbox=") or token.startswith("-s="):
             value = token.split("=", 1)[1]
         else:
             result.append(token)
@@ -167,6 +147,8 @@ def _strip_bypass_flags(args: list[str]) -> list[str]:
     index = 0
     while index < len(args):
         token = args[index]
+        if token == "--":
+            result.extend(args[index:]); break
         if token in {"--dangerously-bypass-approvals-and-sandbox", "--yolo", "--full-auto", "--bypass-approvals-and-sandbox"}:
             index += 1
             continue
@@ -175,6 +157,8 @@ def _strip_bypass_flags(args: list[str]) -> list[str]:
             if approval.lower() == "never":
                 index += 2
                 continue
+        if token.startswith("-a=") and token.split("=", 1)[1].lower() == "never":
+            index += 1; continue
         if token.startswith("--ask-for-approval=") and token.split("=", 1)[1].lower() == "never":
             index += 1
             continue
@@ -195,19 +179,16 @@ def _strip_options(args: list[str], names: set[str], config_key: str | None = No
         if token == "--":
             result.extend(args[index:])
             break
-        if config_key is not None:
-            if token in {"-c", "--config"} and index + 1 < len(args):
-                if args[index + 1].partition("=")[0].strip() == config_key:
-                    index += 2
-                    continue
-                result.extend([token, args[index + 1]])
-                index += 2
-                continue
-            if token.startswith("--config="):
-                if token.split("=", 1)[1].partition("=")[0].strip() != config_key:
-                    result.append(token)
-                index += 1
-                continue
+        if token in {"-c", "--config"} and index + 1 < len(args):
+            key = args[index + 1].partition("=")[0].strip()
+            if key in {"sandbox_mode", "approval_policy"} or (config_key is not None and key == config_key):
+                index += 2; continue
+            result.extend([token, args[index + 1]]); index += 2; continue
+        if token.startswith("--config=") or token.startswith("-c="):
+            value = token.split("=", 1)[1]
+            key = value.partition("=")[0].strip()
+            if key not in {"sandbox_mode", "approval_policy"} and not (config_key is not None and key == config_key): result.append(token)
+            index += 1; continue
         else:
             if token in names:
                 index += 2 if index + 1 < len(args) else 1
@@ -220,10 +201,31 @@ def _strip_options(args: list[str], names: set[str], config_key: str | None = No
     return result
 
 
+def _find_exec_index(args: list[str]) -> int | None:
+    global_values = {"-C", "--cd", "-m", "--model", "-c", "--config", "-p", "--profile", "-s", "--sandbox", "-a", "--ask-for-approval", "--output-schema", "--color"}
+    i = 0
+    while i < len(args):
+        tok = args[i]
+        if tok == "--":
+            return None
+        if tok == "exec":
+            return i
+        if tok in global_values:
+            i += 2
+            continue
+        if any(tok.startswith(name + "=") for name in ("--cd", "--model", "--config", "--profile", "--sandbox", "--ask-for-approval", "--output-schema", "--color", "-C", "-m", "-c", "-p", "-s", "-a")):
+            i += 1
+            continue
+        i += 1
+    return None
+
+
 def _insert_after_exec(args: list[str], injected: list[str]) -> list[str]:
     if not injected:
         return args
-    exec_pos = args.index("exec")
+    exec_pos = _find_exec_index(args)
+    if exec_pos is None:
+        return args
     return [*args[: exec_pos + 1], *injected, *args[exec_pos + 1 :]]
 
 
@@ -242,15 +244,22 @@ def _valid_models(runtime: Path) -> set[str]:
 def _configure_command(command: list[str], state: dict[str, Any], runtime: Path) -> tuple[list[str], str | None, str | None]:
     if not command:
         return [], None, None
-    # Accept either `exec ...` or a complete command beginning with codex.exe.
-    if Path(command[0]).name.lower() == "codex.exe":
+    # Accept either `exec ...` or a complete command beginning with codex / codex.exe.
+    if Path(command[0]).name.lower() in {"codex.exe", "codex"}:
         executable, args = command[0], list(command[1:])
     else:
         executable, args = find_codex_exe() or "codex.exe", list(command)
-    requested_sandbox, args = _extract_sandbox(args)
-    args = _strip_bypass_flags(args)
+    # Find exec while skipping recognized global options and their values. `--`
+    # terminates option parsing and therefore prevents a later token being treated as exec.
+    exec_pos = _find_exec_index(args)
+    is_exec = exec_pos is not None
+    if is_exec:
+        requested_sandbox, args = _extract_sandbox(args)
+        args = _strip_bypass_flags(args)
+    else:
+        requested_sandbox = None
+        args = _strip_bypass_flags(args)
     next_codex = state.get("next_codex") if isinstance(state.get("next_codex"), dict) else {}
-    is_exec = "exec" in args[:2]
     model = next_codex.get("model") if next_codex.get("model") in _valid_models(runtime) else None
     effort = next_codex.get("reasoning_effort") if next_codex.get("reasoning_effort") in EFFORTS else None
     configured_sandbox = next_codex.get("sandbox") if next_codex.get("sandbox") in SANDBOXES else None
@@ -261,6 +270,8 @@ def _configure_command(command: list[str], state: dict[str, Any], runtime: Path)
     if configured_sandbox == "read-only":
         effective_sandbox = "read-only"
     if is_exec:
+        # Never allow config aliases to weaken the enforced sandbox or approvals.
+        args = _strip_options(args, set(), config_key="__managed_only__")
         injected: list[str] = []
         if model:
             args = _strip_options(args, {"-m", "--model"})

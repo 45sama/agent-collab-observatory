@@ -82,6 +82,7 @@ class DeepSeekService:
         self._refresh_event: threading.Event | None = None
         self._balance_revision = 0
         self._last_forced_at = float("-inf")
+        self._settings_fingerprint = None
 
     @staticmethod
     def _empty_balance(status: str, error: str | None = None) -> dict[str, Any]:
@@ -125,6 +126,11 @@ class DeepSeekService:
         return values
 
     def _settings(self) -> dict[str, str]:
+        try:
+            stat = self.pal_env.stat()
+            fingerprint = (stat.st_mtime_ns, stat.st_size)
+        except OSError:
+            fingerprint = None
         values = self._read_env_file()
         for key in _ENV_KEYS:
             env_value = os.environ.get(key)
@@ -132,6 +138,11 @@ class DeepSeekService:
                 values[key] = env_value
         if not values.get("CUSTOM_API_KEY"):
             values["CUSTOM_API_KEY"] = values.get("DEEPSEEK_API_KEY", "")
+        with self._lock:
+            if fingerprint != self._settings_fingerprint:
+                self._settings_fingerprint = fingerprint
+                self._cache_at = 0.0
+        values["_pal_env_fingerprint"] = repr(fingerprint)
         return values
 
     def _effective_models_path(self, settings: dict[str, str]) -> Path:
@@ -248,8 +259,8 @@ class DeepSeekService:
             if self._refresh_event is None or self._refresh_event.is_set():
                 self._start_refresh_locked(settings)
             event = self._refresh_event
-        if event is not None:
-            event.wait(5.0)
+        if event is not None and not event.wait(5.0):
+            raise TimeoutError("balance_refresh_timeout")
         with self._lock:
             return dict(self._cache)
 
@@ -303,6 +314,7 @@ class DeepSeekService:
             payload = json.loads(raw.decode("utf-8"))
         except urllib.error.HTTPError as exc:
             code = exc.code if isinstance(getattr(exc, "code", None), int) else 0
+            exc.close()
             err = f"http_{code}" if code in (401, 402, 403, 429) else "request_failed"
             return self._empty_balance("error", err)
         except (urllib.error.URLError, TimeoutError, OSError):
@@ -354,7 +366,7 @@ class DeepSeekService:
             number = float(value)
         except (TypeError, ValueError, OverflowError):
             return None
-        return max(0.0, number) if math.isfinite(number) else None
+        return number if math.isfinite(number) else None
 
 
 def deepseek_model_aliases(models_info: list[dict[str, Any]] | None = None) -> set[str]:

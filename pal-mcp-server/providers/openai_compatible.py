@@ -10,7 +10,9 @@ import copy
 import ipaddress
 import json
 import logging
+import os
 import time
+import threading
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
@@ -28,6 +30,8 @@ from .shared import (
     ProviderType,
 )
 
+
+_USAGE_TELEMETRY_LOCK = threading.Lock()
 
 class OpenAICompatibleProvider(ModelProvider):
     """Shared implementation for OpenAI API lookalikes.
@@ -816,11 +820,22 @@ class OpenAICompatibleProvider(ModelProvider):
                 "duration_ms": max(0, int(duration_ms)),
                 "finish_reason": str(finish_reason)[:40] if finish_reason else None,
             }
-            log_path = Path(__file__).resolve().parents[1] / "logs" / "provider_usage.jsonl"
+            configured = os.environ.get("ACM_PROVIDER_USAGE_LOG")
+            log_path = Path(configured) if configured else Path(__file__).resolve().parents[1] / "logs" / "provider_usage.jsonl"
             log_path.parent.mkdir(parents=True, exist_ok=True)
             line = json.dumps(record, ensure_ascii=False, separators=(",", ":")) + "\n"
-            with log_path.open("a", encoding="utf-8", newline="\n") as stream:
-                stream.write(line)
+            with _USAGE_TELEMETRY_LOCK:
+                try:
+                    if log_path.exists() and log_path.stat().st_size > 8 * 1024 * 1024:
+                        rotated = log_path.with_name(log_path.name + ".1")
+                        try: rotated.unlink(missing_ok=True)
+                        except OSError: pass
+                        os.replace(log_path, rotated)
+                except OSError:
+                    pass
+                with log_path.open("a", encoding="utf-8", newline="\n") as stream:
+                    stream.write(line)
+                    stream.flush()
         except Exception:
             pass
 

@@ -31,13 +31,16 @@
       </div>
 
       <div class="topbar-sessions" aria-label="会话切换">
-        <div class="session-group">
-          <label for="ag-session">Gemini</label>
-          <select id="ag-session" class="session-select session-select-wide" aria-label="Antigravity 会话"><option value="">演示会话</option></select>
-        </div>
-        <div class="session-group">
-          <label for="codex-session">Codex</label>
-          <select id="codex-session" class="session-select" aria-label="Codex Rollout 会话"><option value="">演示会话</option></select>
+        <div class="session-switcher">
+          <div class="session-group">
+            <label for="ag-session"><i class="agent-dot sky-dot" aria-hidden="true"></i>Gemini</label>
+            <select id="ag-session" class="session-select session-select-wide" aria-label="Antigravity 会话"><option value="">演示会话</option></select>
+          </div>
+          <span class="session-divider" aria-hidden="true"></span>
+          <div class="session-group">
+            <label for="codex-session"><i class="agent-dot green-dot" aria-hidden="true"></i>Codex</label>
+            <select id="codex-session" class="session-select" aria-label="Codex Rollout 会话"><option value="">演示会话</option></select>
+          </div>
         </div>
       </div>
 
@@ -72,7 +75,7 @@
 
     <form id="token-bar" class="token-bar hidden" autocomplete="off">
       <label class="visually-hidden" for="token-input">本地会话令牌</label>
-      <input id="token-input" type="password" placeholder="粘贴启动器输出 URL 中 #token= 后的令牌（仅存当前标签页）" spellcheck="false">
+      <input id="token-input" type="password" placeholder="粘贴启动器输出会话令牌或一次性引导码（仅存当前标签页）" spellcheck="false">
       <button class="button button-primary" type="submit">连接</button>
       <button class="button button-subtle" id="token-cancel" type="button">取消</button>
     </form>
@@ -105,46 +108,98 @@
             <div class="deck-view" id="deck-view-all">
               <div class="deck-summary-grid">
                 <button class="deck-summary-card deck-gemini" data-model-card="gemini" type="button">
-                  <span class="deck-card-head"><span><i class="agent-dot sky-dot"></i> Gemini</span><b id="all-gemini-context">上下文 —</b></span>
-                  <progress id="meter-all-gemini" class="kpi-meter meter-sky" max="100" value="0" aria-label="Gemini 上下文占用"></progress>
-                  <span class="deck-card-foot"><span id="all-gemini-window">窗口 —</span><span id="all-gemini-quota">额度由服务提供方管理</span></span>
+                  <span class="deck-card-head">
+                    <span class="deck-card-brand"><i class="agent-dot sky-dot"></i> Gemini</span>
+                    <span class="deck-window-tag mono" id="all-gemini-window">窗口 —</span>
+                  </span>
+                  <span class="deck-card-metrics">
+                    <span class="deck-metric-block">
+                      <small class="deck-metric-label">上下文占用</small>
+                      <b class="deck-hero-num mono" id="all-gemini-context">—</b>
+                    </span>
+                    <span class="deck-metric-block deck-metric-end">
+                      <small class="deck-metric-label">配额来源</small>
+                      <span class="deck-metric-note" id="all-gemini-quota">服务方管理</span>
+                    </span>
+                  </span>
+                  <span class="meter-track-wrap">
+                    <progress id="meter-all-gemini" class="kpi-meter meter-sky" max="100" value="0" aria-label="Gemini 上下文占用"></progress>
+                  </span>
                 </button>
+
                 <button class="deck-summary-card deck-codex" data-model-card="codex" type="button">
-                  <span class="deck-card-head"><span><i class="agent-dot green-dot"></i> Codex</span><b id="all-codex-context">上下文 —</b></span>
-                  <progress id="meter-all-codex" class="kpi-meter meter-green" max="100" value="0" aria-label="Codex 上下文占用"></progress>
-                  <span class="deck-card-foot"><span id="all-codex-window">窗口 —</span><span id="all-codex-quota">额度 —</span></span>
+                  <span class="deck-card-head">
+                    <span class="deck-card-brand"><i class="agent-dot green-dot"></i> Codex</span>
+                    <span class="deck-window-tag mono" id="all-codex-window">窗口 —</span>
+                  </span>
+                  <span class="deck-card-metrics">
+                    <span class="deck-metric-block">
+                      <small class="deck-metric-label">上下文占用</small>
+                      <b class="deck-hero-num mono" id="all-codex-context">—</b>
+                    </span>
+                    <span class="deck-metric-block deck-metric-end">
+                      <small class="deck-metric-label">周期额度</small>
+                      <b class="deck-hero-num deck-hero-sub mono" id="all-codex-quota">—</b>
+                    </span>
+                  </span>
+                  <span class="meter-track-wrap">
+                    <progress id="meter-all-codex" class="kpi-meter meter-green" max="100" value="0" aria-label="Codex 上下文占用"></progress>
+                  </span>
                 </button>
+
                 <button class="deck-summary-card deck-deepseek" data-model-card="deepseek" type="button">
-                  <span class="deck-card-head"><span><i class="agent-dot violet-dot"></i> DeepSeek</span><b id="all-deepseek-context">上下文 —</b></span>
-                  <progress id="meter-all-deepseek" class="kpi-meter meter-violet" max="100" value="0" aria-label="DeepSeek 上下文占用"></progress>
-                  <span class="deck-card-foot"><span id="all-deepseek-window">128k 窗口</span><span id="all-deepseek-balance">余额 —</span></span>
+                  <span class="deck-card-head">
+                    <span class="deck-card-brand"><i class="agent-dot violet-dot"></i> DeepSeek</span>
+                    <span class="deck-window-tag mono" id="all-deepseek-window">128k 窗口</span>
+                  </span>
+                  <span class="deck-card-metrics">
+                    <span class="deck-metric-block">
+                      <small class="deck-metric-label">账户余额</small>
+                      <b class="deck-hero-num mono" id="all-deepseek-balance">—</b>
+                    </span>
+                    <span class="deck-metric-block deck-metric-end">
+                      <small class="deck-metric-label">上下文占用</small>
+                      <b class="deck-hero-num deck-hero-sub mono" id="all-deepseek-context">—</b>
+                    </span>
+                  </span>
+                  <span class="meter-track-wrap">
+                    <progress id="meter-all-deepseek" class="kpi-meter meter-violet" max="100" value="0" aria-label="DeepSeek 上下文占用"></progress>
+                  </span>
                 </button>
               </div>
             </div>
 
             <div class="deck-view hidden" id="deck-view-focus">
               <div class="deck-focus-heading">
-                <div><span class="deck-eyebrow">MODEL FOCUS</span><h3 id="focus-model-heading">Gemini</h3></div>
-                <span class="deck-focus-tag" id="focus-model-tag">本地遥测</span>
+                <div class="deck-focus-title">
+                  <i class="agent-dot sky-dot" id="focus-model-dot" aria-hidden="true"></i>
+                  <h3 id="focus-model-heading">Gemini</h3>
+                </div>
+                <span class="deck-focus-tag mono" id="focus-model-tag">本地遥测</span>
               </div>
               <div class="deck-focus-grid">
                 <article class="deck-detail-card">
                   <div class="deck-detail-head"><span>上下文窗口</span><span class="deck-detail-kicker" id="focus-context-source">本地采样</span></div>
                   <strong class="deck-detail-value" id="focus-context-value">—</strong>
-                  <progress id="meter-focus-context" class="kpi-meter meter-sky" max="100" value="0" aria-label="所选模型上下文窗口占用"></progress>
+                  <div class="meter-track-wrap">
+                    <progress id="meter-focus-context" class="kpi-meter meter-sky" max="100" value="0" aria-label="所选模型上下文窗口占用"></progress>
+                  </div>
                   <p class="deck-detail-note" id="focus-context-note">等待上下文采样</p>
                   <span class="deck-detail-foot mono" id="focus-context-window">窗口 —</span>
                 </article>
                 <article class="deck-detail-card">
                   <div class="deck-detail-head"><span>额度 / 余额</span><span class="deck-detail-kicker" id="focus-quota-state">—</span></div>
                   <strong class="deck-detail-value" id="focus-quota-value">—</strong>
-                  <progress id="meter-focus-quota" class="kpi-meter meter-green hidden" max="100" value="0" aria-label="所选模型主额度使用率"></progress>
+                  <div class="meter-track-wrap" id="meter-focus-quota-wrap">
+                    <progress id="meter-focus-quota" class="kpi-meter meter-green hidden" max="100" value="0" aria-label="所选模型主额度使用率"></progress>
+                  </div>
                   <div class="deck-balance-breakdown" id="focus-quota-breakdown"></div>
                   <p class="deck-detail-note" id="focus-quota-note">—</p>
                   <button class="button button-subtle deck-card-refresh hidden" id="refresh-focus-balance" type="button">刷新余额</button>
                 </article>
                 <article class="deck-detail-card">
-                  <div class="deck-detail-head"><span>本次用量</span><span class="deck-detail-kicker" id="focus-usage-turns">—</span></div>
+                  <div class="deck-detail-head"><span>本次用量</span><span class="deck-detail-kicker mono" id="focus-usage-turns">—</span></div>
+                  <strong class="deck-detail-value" id="focus-usage-hero">—</strong>
                   <div class="deck-usage-list">
                     <span>输入 <b id="focus-usage-input">—</b></span>
                     <span>缓存命中 <b id="focus-usage-cache">—</b></span>
@@ -165,27 +220,28 @@
               <span>门禁</span>
               <b id="pipe-gate-text">运行中</b>
             </button>
-            <span class="pipe-arrow" aria-hidden="true">→</span>
+            <span class="pipe-connector" aria-hidden="true"></span>
             <button class="pipe-node" data-agent-filter="gemini" type="button" title="点击筛选 Gemini 事件">
               <i class="agent-dot sky-dot"></i>
               <span>Gemini</span>
               <b class="mono" id="flow-gemini-count">0</b>
             </button>
-            <span class="pipe-arrow" aria-hidden="true">→</span>
+            <span class="pipe-connector" aria-hidden="true"></span>
             <button class="pipe-node" data-agent-filter="pal" type="button" title="点击筛选 PAL MCP 事件">
               <i class="agent-dot blue-dot"></i>
               <span>PAL MCP</span>
               <b class="mono" id="flow-pal-count">0</b>
             </button>
-            <span class="pipe-arrow" aria-hidden="true">→</span>
+            <span class="pipe-connector" aria-hidden="true"></span>
             <button class="pipe-node" data-agent-filter="codex" type="button" title="点击筛选 Codex 事件">
               <i class="agent-dot green-dot"></i>
               <span>Codex</span>
               <b class="mono" id="flow-codex-count">0</b>
             </button>
-            <span class="pipe-sep" aria-hidden="true">·</span>
-            <button class="pipe-node pipe-subtle" data-agent-filter="deepseek" type="button" title="点击筛选 DeepSeek 事件">
+            <span class="pipe-divider" aria-hidden="true"></span>
+            <button class="pipe-node pipe-sidecar" data-agent-filter="deepseek" type="button" title="点击筛选旁路 DeepSeek 事件">
               <i class="agent-dot violet-dot"></i>
+              <span class="pipe-role">旁路</span>
               <span>DeepSeek</span>
               <b class="mono" id="flow-deep-count">0</b>
             </button>
@@ -201,6 +257,7 @@
                 <span><i class="key-box key-input"></i>未缓存输入</span>
                 <span><i class="key-box key-cache"></i>缓存读取</span>
                 <span><i class="key-box key-output"></i>输出</span>
+                <span><i class="key-box key-reasoning"></i>推理</span>
                 <span><i class="key-line"></i>累计</span>
               </div>
             </div>
@@ -256,7 +313,7 @@
             </label>
           </div>
 
-          <div class="timeline-list" id="timeline-list" aria-live="polite"></div>
+          <div class="timeline-list" id="timeline-list"></div>
 
           <div class="timeline-footer">
             <div class="timeline-meta">
@@ -296,7 +353,7 @@
 
             <div class="gate-inline-form">
               <label class="visually-hidden" for="gate-reason">暂停原因（可选）</label>
-              <input id="gate-reason" class="text-input" type="text" maxlength="300" placeholder="暂停原因（可选，仅阻断新调用）">
+              <input id="gate-reason" class="text-input" type="text" maxlength="300" placeholder="暂停原因（可选，仅阻断新桥接调用）">
               <button class="button button-danger" id="gate-toggle-button" type="button">暂停门禁</button>
             </div>
 
@@ -309,7 +366,7 @@
                 <div class="managed-details mono" id="managed-details"></div>
                 <button class="button button-outline button-full" id="stop-button" type="button" disabled>停止受管进程</button>
                 <div class="stop-confirm hidden" id="stop-confirm">
-                  <p>核验 PID、启动时间与 <code>codex.exe</code> 身份后终止该进程？</p>
+                  <p>核验 PID、启动时间与进程身份后终止该受管调用？</p>
                   <div class="confirm-actions">
                     <button class="button button-danger" id="confirm-stop" type="button">确认停止</button>
                     <button class="button button-subtle" id="cancel-stop" type="button">取消</button>
@@ -380,10 +437,10 @@
                 <label class="select-field">
                   <span>Codex 模型</span>
                   <select id="config-model">
-                    <option>gpt-6-luna</option>
-                    <option>gpt-5.6-luna</option>
-                    <option>gpt-5.6-terra</option>
-                    <option>gpt-reserve</option>
+                    <option value="gpt-6-luna">gpt-6-luna</option>
+                    <option value="gpt-5.6-luna">gpt-5.6-luna</option>
+                    <option value="gpt-5.6-terra">gpt-5.6-terra</option>
+                    <option value="gpt-reserve">gpt-reserve</option>
                   </select>
                 </label>
                 <label class="select-field">
@@ -452,8 +509,8 @@
     </div>
   </div>
 
-  <div class="drawer-backdrop hidden" id="drawer-backdrop"></div>
-  <aside class="event-drawer hidden" id="event-drawer" aria-label="事件详情" aria-modal="true" role="dialog">
+  <div class="drawer-backdrop" id="drawer-backdrop" aria-hidden="true"></div>
+  <aside class="event-drawer" id="event-drawer" aria-label="事件详情" aria-modal="true" aria-hidden="true" role="dialog">
     <div class="drawer-header">
       <div>
         <h2 id="drawer-title">事件详情</h2>

@@ -5,6 +5,8 @@ import hashlib
 import json
 import os
 import re
+import threading
+from collections import OrderedDict
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -12,6 +14,42 @@ from typing import Any
 from . import config, deepseek
 
 AG_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{3,80}$")
+
+_CACHE_LOCK = threading.RLock()
+_METADATA_CACHE: OrderedDict[tuple, Any] = OrderedDict()
+_PARSE_CACHE: OrderedDict[tuple, Any] = OrderedDict()
+
+def _cache_get(cache, key):
+    with _CACHE_LOCK:
+        value = cache.get(key)
+        if value is not None:
+            cache.move_to_end(key)
+            return json.loads(json.dumps(value, ensure_ascii=False))
+    return None
+
+def _cache_put(cache, key, value, maximum=128):
+    with _CACHE_LOCK:
+        cache[key] = json.loads(json.dumps(value, ensure_ascii=False))
+        cache.move_to_end(key)
+        while len(cache) > maximum: cache.popitem(last=False)
+
+def _signature(path: Path):
+    try:
+        st = path.stat(); return (str(path.resolve()), st.st_mtime_ns, st.st_size)
+    except OSError: return (str(path.resolve()), None, None)
+
+def _head_tail_rows(path: Path, cap=65536):
+    try:
+        with path.open("rb") as stream:
+            stream.seek(0, os.SEEK_END); size=stream.tell()
+            if size <= cap*2:
+                stream.seek(0); return config.parse_jsonl_bytes(stream.read(cap*2))[0]
+            stream.seek(0); head=stream.read(cap); stream.seek(size-cap); tail=stream.read(cap)
+        rows=config.parse_jsonl_bytes(head)[0]
+        first=tail.find(b"\n"); rows.extend(config.parse_jsonl_bytes(tail[first+1:] if first >= 0 else b"")[0])
+        return rows
+    except OSError: return []
+
 PAL_RE = re.compile(r"^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2},\d{3})\s+-\s+([A-Z0-9_]+):\s*(.*)$")
 
 
@@ -73,15 +111,23 @@ def discover_antigravity(root: Path) -> list[dict[str, Any]]:
             stat = path.stat()
         except OSError:
             continue
-        rows, _, _ = config.read_jsonl(path)
-        first_user = next((r for r in rows if r.get("type") == "USER_INPUT"), {})
-        raw_title = _ag_preview(first_user.get("content")) if first_user else ""
+        key = _signature(path)
+        cached = _cache_get(_METADATA_CACHE, ("ag", *key))
+        if cached is None:
+            rows = _head_tail_rows(path)
+            first_user = next((r for r in rows if r.get("type") == "USER_INPUT"), {})
+            raw_title = _ag_preview(first_user.get("content")) if first_user else ""
+            metadata = {"title": config.redact_text(raw_title or directory.name, 100),
+                        "step_hint": max((config.safe_number(row.get("step_index")) for row in rows), default=0)}
+            _cache_put(_METADATA_CACHE, ("ag", *key), metadata)
+        else:
+            metadata = cached
         sessions.append({
             "id": directory.name,
-            "title": config.redact_text(raw_title or directory.name, 100),
+            "title": metadata["title"],
             "updated_at": datetime.fromtimestamp(stat.st_mtime).astimezone().isoformat(),
             "size_bytes": stat.st_size,
-            "step_hint": max((config.safe_number(row.get("step_index")) for row in rows), default=0),
+            "step_hint": metadata["step_hint"],
         })
     return sorted(sessions, key=lambda item: item["updated_at"], reverse=True)
 
@@ -94,7 +140,7 @@ def _ag_preview(content: Any) -> str:
     return text.strip()
 
 
-def parse_antigravity(root: Path, session_id: str, models_info: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+def _parse_antigravity_uncached(root: Path, session_id: str, models_info: list[dict[str, Any]] | None = None) -> dict[str, Any]:
     if not AG_ID_RE.fullmatch(session_id):
         raise ValueError("invalid_session_id")
     root = root.resolve()
@@ -108,6 +154,8 @@ def parse_antigravity(root: Path, session_id: str, models_info: list[dict[str, A
     model = None
     turns = 0
     deepseek_inferred_calls = 0
+    series: list[dict[str, Any]] = []
+    cumulative = 0
     for index, row in enumerate(rows, 1):
         kind = row.get("type", "")
         stamp = row.get("created_at") or row.get("timestamp")
@@ -127,6 +175,16 @@ def parse_antigravity(root: Path, session_id: str, models_info: list[dict[str, A
                 totals["cache_read"] += usage["cache_read_tokens"]
                 totals["output"] += usage["output_tokens"]
                 last_usage = usage
+                total = sum(usage.values()); cumulative += total
+                stamp_norm = config.iso_time(stamp)
+                sort_ms = 0
+                if stamp_norm:
+                    try: sort_ms = int(datetime.fromisoformat(stamp_norm).timestamp() * 1000)
+                    except (ValueError, OverflowError): pass
+                series.append({"timestamp": stamp_norm, "sort_ms": sort_ms, "seq": row_seq,
+                               "input": usage["input_tokens"], "cache_read": usage["cache_read_tokens"],
+                               "output": usage["output_tokens"], "reasoning": None, "total": total,
+                               "cumulative_total": cumulative, "model": config.redact_text(row.get("model"), 100) if row.get("model") else None})
             model = row.get("model") or model
             tool_calls = row.get("tool_calls") if isinstance(row.get("tool_calls"), list) else []
             tool_names = [config.redact_text(t.get("name", "tool"), 80) for t in tool_calls if isinstance(t, dict)]
@@ -161,12 +219,27 @@ def parse_antigravity(root: Path, session_id: str, models_info: list[dict[str, A
         "cache_hit_ratio": totals["cache_read"] / denominator if denominator else None,
         "latest_context_tokens": (last_usage["input_tokens"] + last_usage["cache_read_tokens"]) if last_usage else None,
         "latest_context_is_estimate": True, "context_window": None, "latest_model": config.redact_text(model, 100) if model else None,
-        "deepseek_inferred_calls": deepseek_inferred_calls,
+        "deepseek_inferred_calls": deepseek_inferred_calls, "series": series,
         "events": events, "parse_warnings": warnings, "truncated": truncated,
     }
 
 
-def parse_deepseek_usage(path: Path, models_info: list[dict[str, Any]] | None,
+def parse_antigravity(root: Path, session_id: str, models_info: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+    if not isinstance(session_id, str) or not AG_ID_RE.fullmatch(session_id):
+        raise ValueError("invalid_session_id")
+    resolved_root = Path(root).resolve()
+    path = resolved_root / session_id / ".system_generated" / "logs" / "transcript.jsonl"
+    if not _inside(path, resolved_root):
+        raise ValueError("invalid_session_path")
+    key = ("parse_ag", *_signature(path), repr(models_info))
+    cached = _cache_get(_PARSE_CACHE, key)
+    if cached is not None: return cached
+    result = _parse_antigravity_uncached(resolved_root, session_id, models_info)
+    _cache_put(_PARSE_CACHE, key, result)
+    return result
+
+
+def _parse_deepseek_usage_uncached(path: Path, models_info: list[dict[str, Any]] | None,
                          default_window: int, inferred_calls: int = 0) -> dict[str, Any]:
     """Parse DeepSeek provider usage without double-counting cached input tokens."""
     if not path.is_file():
@@ -244,7 +317,10 @@ def parse_deepseek_usage(path: Path, models_info: list[dict[str, Any]] | None,
 
 
 def _read_codex_discovery_rows(path: Path) -> list[dict[str, Any]]:
-    """Read the rollout head and tail for listing metadata, without parsing every full log."""
+    """Read and cache rollout head/tail metadata without parsing each full log."""
+    key = ("codex_head", *_signature(path))
+    cached = _cache_get(_METADATA_CACHE, key)
+    if cached is not None: return cached
     cap = 64 * 1024
     try:
         with path.open("rb") as stream:
@@ -253,7 +329,9 @@ def _read_codex_discovery_rows(path: Path) -> list[dict[str, Any]]:
             if size <= cap * 2:
                 stream.seek(0)
                 data = stream.read(cap * 2)
-                return config.parse_jsonl_bytes(data)[0]
+                rows = config.parse_jsonl_bytes(data)[0]
+                _cache_put(_METADATA_CACHE, key, rows)
+                return rows
             stream.seek(0)
             head = stream.read(cap)
             stream.seek(size - cap)
@@ -262,6 +340,7 @@ def _read_codex_discovery_rows(path: Path) -> list[dict[str, Any]]:
         first_lf = tail.find(b"\n")
         tail = tail[first_lf + 1:] if first_lf >= 0 else b""
         rows.extend(config.parse_jsonl_bytes(tail)[0])
+        _cache_put(_METADATA_CACHE, key, rows)
         return rows
     except OSError:
         return []
@@ -273,39 +352,36 @@ def discover_codex(root: Path, archive_root: Path) -> tuple[list[dict[str, Any]]
     for base, archived in ((root, False), (archive_root, True)):
         base = base.resolve()
         try:
-            paths = base.glob("**/*.jsonl")
-            for path in paths:
-                if not path.is_file() or not _inside(path, base):
-                    continue
-                relative = path.relative_to(base).as_posix()
-                session_id = hashlib.sha256(("archived/" if archived else "sessions/").encode() + relative.encode("utf-8", "replace")).hexdigest()[:16]
-                rows = _read_codex_discovery_rows(path)
-                if not rows:
-                    continue
-                meta: dict[str, Any] = {}
-                model = effort = cwd = None
-                for row in rows:
-                    payload = row.get("payload") if isinstance(row.get("payload"), dict) else {}
-                    if row.get("type") == "session_meta":
-                        meta = payload
-                    elif row.get("type") == "turn_context":
-                        model = payload.get("model") or model
-                        effort = payload.get("effort") or effort
-                        cwd = payload.get("cwd") or cwd
-                try:
-                    stat = path.stat()
-                except OSError:
-                    continue
-                mapping[session_id] = (path, archived)
-                sessions.append({
-                    "id": session_id, "filename": config.redact_text(path.name, 160),
-                    "session_id": config.redact_text(meta.get("id") or meta.get("session_id") or "", 80),
-                    "model": config.redact_text(model or meta.get("model") or "", 80),
-                    "effort": config.redact_text(effort or "", 30),
-                    "cwd_name": config.redact_text(Path(str(cwd or meta.get("cwd") or "")).name, 100),
-                    "archived": archived, "updated_at": datetime.fromtimestamp(stat.st_mtime).astimezone().isoformat(),
-                    "size_bytes": stat.st_size,
-                })
+            count = 0
+            for walk_root, dirs, files in os.walk(base, followlinks=False):
+                dirs[:] = [name for name in dirs if not (Path(walk_root) / name).is_symlink()]
+                for filename in files:
+                    if not filename.endswith(".jsonl"): continue
+                    path = Path(walk_root) / filename
+                    count += 1
+                    if count > 5000: break
+                    if not path.is_file() or not _inside(path, base): continue
+                    relative = path.relative_to(base).as_posix()
+                    session_id = hashlib.sha256(("archived/" if archived else "sessions/").encode() + relative.encode("utf-8", "replace")).hexdigest()[:16]
+                    rows = _read_codex_discovery_rows(path)
+                    if not rows: continue
+                    meta: dict[str, Any] = {}; model = effort = cwd = None
+                    for row in rows:
+                        payload = row.get("payload") if isinstance(row.get("payload"), dict) else {}
+                        if row.get("type") == "session_meta": meta = payload
+                        elif row.get("type") == "turn_context":
+                            model = payload.get("model") or model; effort = payload.get("effort") or effort; cwd = payload.get("cwd") or cwd
+                    try: stat = path.stat()
+                    except OSError: continue
+                    mapping[session_id] = (path, archived)
+                    sessions.append({"id": session_id, "filename": config.redact_text(path.name, 160),
+                                     "session_id": config.redact_text(meta.get("id") or meta.get("session_id") or "", 80),
+                                     "model": config.redact_text(model or meta.get("model") or "", 80),
+                                     "effort": config.redact_text(effort or "", 30),
+                                     "cwd_name": config.redact_text(Path(str(cwd or meta.get("cwd") or "")).name, 100),
+                                     "archived": archived, "updated_at": datetime.fromtimestamp(stat.st_mtime).astimezone().isoformat(),
+                                     "size_bytes": stat.st_size})
+                if count > 5000: break
         except OSError:
             continue
     sessions.sort(key=lambda item: item["updated_at"], reverse=True)
@@ -326,7 +402,7 @@ def _has_usage_values(value: Any) -> bool:
                for key in ("input_tokens", "cached_input_tokens", "cache_write_input_tokens", "output_tokens", "reasoning_output_tokens", "total_tokens"))
 
 
-def parse_codex(path: Path) -> dict[str, Any]:
+def _parse_codex_uncached(path: Path) -> dict[str, Any]:
     rows, warnings, truncated = config.read_jsonl(path)
     events: list[dict[str, Any]] = []
     series: list[dict[str, Any]] = []
@@ -366,7 +442,8 @@ def parse_codex(path: Path) -> dict[str, Any]:
                     has_cumulative_usage = True
                 if _has_usage_values(info.get("total_token_usage")):
                     total_usage = _usage_values(info["total_token_usage"])
-                if _has_usage_values(info.get("last_token_usage")):
+                has_new_last_usage = _has_usage_values(info.get("last_token_usage"))
+                if has_new_last_usage:
                     last_usage = _usage_values(info["last_token_usage"])
                 if "last_usage_includes_reasoning" in info:
                     includes_reasoning = bool(info.get("last_usage_includes_reasoning"))
@@ -377,9 +454,9 @@ def parse_codex(path: Path) -> dict[str, Any]:
                     rate_limits_at = config.iso_time(stamp)
                 if not total_usage and not last_usage:
                     continue
-                if not last_usage:
+                if not has_new_last_usage:
                     continue
-                dedupe = (current_turn, total_usage.get("total_tokens", 0), last_usage.get("input_tokens", 0), last_usage.get("output_tokens", 0), last_usage.get("reasoning_output_tokens", 0))
+                dedupe = (current_turn, total_usage.get("total_tokens", 0), last_usage.get("input_tokens", 0), last_usage.get("cached_input_tokens", 0), last_usage.get("output_tokens", 0), last_usage.get("reasoning_output_tokens", 0))
                 if dedupe not in seen:
                     seen.add(dedupe)
                     inp = last_usage.get("input_tokens", 0)
@@ -409,9 +486,11 @@ def parse_codex(path: Path) -> dict[str, Any]:
                 fallback_totals["input"] += usage["input_tokens"]
                 fallback_totals["output"] += usage["output_tokens"]
                 fallback_totals["total"] += usage["total_tokens"] or usage["input_tokens"] + usage["output_tokens"]
+                point_total = usage["total_tokens"] or usage["input_tokens"] + usage["output_tokens"]
+                cumulative = fallback_totals["total"]
                 fallback_series.append({"timestamp": config.iso_time(stamp), "input": max(0, usage["input_tokens"] - min(usage["cached_input_tokens"], usage["input_tokens"])),
                                         "cache_read": min(usage["cached_input_tokens"], usage["input_tokens"]), "output": usage["output_tokens"],
-                                        "reasoning": 0, "total": usage["total_tokens"] or usage["input_tokens"] + usage["output_tokens"], "turn_id": config.redact_text(payload.get("turn_id") or row.get("turn_id", ""), 100)})
+                                        "reasoning": 0, "total": point_total, "cumulative_total": cumulative, "turn_id": config.redact_text(payload.get("turn_id") or row.get("turn_id", ""), 100)})
         elif row_type == "response_item":
             item_type = payload.get("type")
             if item_type == "message":
@@ -451,7 +530,16 @@ def parse_codex(path: Path) -> dict[str, Any]:
     }
 
 
-def parse_pal_log(path: Path) -> dict[str, Any]:
+def parse_codex(path: Path) -> dict[str, Any]:
+    key = ("parse_codex", *_signature(path))
+    cached = _cache_get(_PARSE_CACHE, key)
+    if cached is not None: return cached
+    result = _parse_codex_uncached(path)
+    _cache_put(_PARSE_CACHE, key, result)
+    return result
+
+
+def _parse_pal_log_uncached(path: Path) -> dict[str, Any]:
     if not path.exists():
         return {"available": False, "events": [], "activity_count": 0, "non_clink_count": 0, "parse_warnings": 0}
     events: list[dict[str, Any]] = []
@@ -499,10 +587,19 @@ def parse_pal_log(path: Path) -> dict[str, Any]:
     return {"available": True, "events": events, "activity_count": len(events), "clink_count": clink_count, "non_clink_count": non_clink, "parse_warnings": warnings, "truncated": truncated}
 
 
-def parse_bridge_runs(path: Path) -> tuple[list[dict[str, Any]], int]:
-    if not path.is_file():
-        return [], 0
-    rows, warnings, _ = config.read_jsonl(path)
+def parse_pal_log(path: Path) -> dict[str, Any]:
+    key = ("parse_pal", *_signature(path))
+    cached = _cache_get(_PARSE_CACHE, key)
+    if cached is not None: return cached
+    result = _parse_pal_log_uncached(path)
+    _cache_put(_PARSE_CACHE, key, result)
+    return result
+
+
+def parse_bridge_runs(path: Path, rows: list[dict[str, Any]] | None = None, warnings: int = 0) -> tuple[list[dict[str, Any]], int]:
+    if rows is None:
+        if not path.is_file(): return [], 0
+        rows, warnings, _ = config.read_jsonl(path)
     events = []
     for idx, row in enumerate(rows, 1):
         label = "Bridge gated" if row.get("gate_blocked") else f"Bridge {row.get('status', 'run')}"
@@ -511,3 +608,12 @@ def parse_bridge_runs(path: Path) -> tuple[list[dict[str, Any]], int]:
                              json.dumps(row, ensure_ascii=False), model=row.get("model"), effort=row.get("reasoning_effort"),
                              duration_ms=row.get("duration_ms"), meta_run_id=row.get("run_id")))
     return events, warnings
+
+
+def parse_deepseek_usage(path: Path, models_info: list[dict[str, Any]] | None, default_window: int, inferred_calls: int = 0) -> dict[str, Any]:
+    key = ("parse_ds", *_signature(path), repr(models_info), default_window, inferred_calls)
+    cached = _cache_get(_PARSE_CACHE, key)
+    if cached is not None: return cached
+    result = _parse_deepseek_usage_uncached(path, models_info, default_window, inferred_calls)
+    _cache_put(_PARSE_CACHE, key, result)
+    return result

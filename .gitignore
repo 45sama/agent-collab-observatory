@@ -32,3 +32,10 @@ desktop.ini
 .idea/
 *.tmp
 *.bak
+
+# Local ACM exports and coordination locks
+acm_snapshot*.json
+control_state.json
+.gate.lock
+.interventions.lock
+.bridge_active.lock

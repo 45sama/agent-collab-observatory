@@ -1,7 +1,6 @@
 (function (ACM) {
   "use strict";
-  const observers = new WeakMap();
-  const pointerHandlers = new WeakMap();
+  const instances = new WeakMap();
 
   function readThemePalette() {
     const css = window.getComputedStyle(document.documentElement);
@@ -10,49 +9,61 @@
       return value && value.trim() ? value.trim() : fallback;
     }
     return {
-      input: pick("--chart-input", "#4f7fa6"),
-      cache_read: pick("--chart-cache", "#38bdf8"),
-      output: pick("--chart-output", "#34d399"),
-      reasoning: pick("--chart-reasoning", "#a78bfa"),
-      line: pick("--chart-line", "#fbbf24"),
-      grid: pick("--chart-grid", "rgba(148,163,184,.12)"),
-      text: pick("--chart-text", "#8394ad"),
-      hover: pick("--chart-hover", "rgba(148,163,184,.09)")
+      surface: pick("--surface", "#101217"),
+      input: pick("--chart-input", "#475569"),
+      cache_read: pick("--chart-cache", "#3898EC"),
+      output: pick("--chart-output", "#34C487"),
+      reasoning: pick("--chart-reasoning", "#9D7CF8"),
+      line: pick("--chart-line", "#F5B942"),
+      lineArea: pick("--chart-line-area", "rgba(245, 185, 66, 0.14)"),
+      lineHalo: pick("--chart-line-halo", "rgba(245, 185, 66, 0.22)"),
+      grid: pick("--chart-grid", "rgba(255, 255, 255, 0.075)"),
+      axis: pick("--chart-axis", "rgba(255, 255, 255, 0.13)"),
+      crosshair: pick("--chart-crosshair", "rgba(255, 255, 255, 0.24)"),
+      text: pick("--chart-text", "#8D96A6"),
+      hover: pick("--chart-hover", "rgba(255, 255, 255, 0.035)")
     };
   }
 
   function setupCanvas(canvas) {
     const rect = canvas.getBoundingClientRect();
-    const width = Math.max(160, rect.width || canvas.clientWidth || 320);
-    const height = Math.max(60, rect.height || canvas.clientHeight || 158);
+    const width = Math.max(180, rect.width || canvas.clientWidth || 320);
+    const height = Math.max(80, rect.height || canvas.clientHeight || 164);
     const ratio = Math.max(1, window.devicePixelRatio || 1);
-    canvas.width = Math.round(width * ratio);
-    canvas.height = Math.round(height * ratio);
+    const targetW = Math.round(width * ratio);
+    const targetH = Math.round(height * ratio);
+    if (canvas.width !== targetW) canvas.width = targetW;
+    if (canvas.height !== targetH) canvas.height = targetH;
     const ctx = canvas.getContext("2d");
     ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
     return { ctx: ctx, width: width, height: height };
   }
 
-  function observe(canvas, draw) {
-    const old = observers.get(canvas);
-    if (old && old.disconnect) old.disconnect();
-    if (typeof ResizeObserver === "function") {
-      const observer = new ResizeObserver(draw);
-      observer.observe(canvas);
-      observers.set(canvas, observer);
-    } else {
-      window.addEventListener("resize", draw, { passive: true });
-      observers.set(canvas, { disconnect: function () { window.removeEventListener("resize", draw); } });
+  function niceScale(rawMax, steps) {
+    const count = steps || 3;
+    const safeMax = Number.isFinite(rawMax) && rawMax > 0 ? rawMax : count;
+    const rough = safeMax / count;
+    const mag = Math.pow(10, Math.floor(Math.log10(rough)));
+    const norm = rough / mag;
+    const multiples = [1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10];
+    let mult = 10;
+    for (let i = 0; i < multiples.length; i += 1) {
+      if (multiples[i] >= norm - 1e-9) {
+        mult = multiples[i];
+        break;
+      }
     }
+    const step = Math.max(1, mult * mag);
+    return { step: step, max: step * count };
   }
 
-  function drawRoundedTopRect(ctx, x, y, w, h, radius) {
-    const r = Math.min(radius, w / 2, h);
+  function roundedTopPath(ctx, x, y, w, h, radius) {
+    const r = Math.max(0, Math.min(radius, w / 2, h));
+    ctx.beginPath();
     if (r <= 0.5) {
-      ctx.fillRect(x, y, w, h);
+      ctx.rect(x, y, w, h);
       return;
     }
-    ctx.beginPath();
     ctx.moveTo(x, y + h);
     ctx.lineTo(x, y + r);
     ctx.quadraticCurveTo(x, y, x + r, y);
@@ -60,55 +71,168 @@
     ctx.quadraticCurveTo(x + w, y, x + w, y + r);
     ctx.lineTo(x + w, y + h);
     ctx.closePath();
-    ctx.fill();
   }
 
-  ACM.renderTokenChart = function (canvas, series, opts) {
-    if (!canvas) return { redraw: function () {} };
-    const points = Array.isArray(series) ? series.slice(-24) : [];
-    const options = opts || {};
-    let geometry = null;
-    let hoveredIndex = -1;
+  function traceMonotoneCurve(ctx, coords) {
+    const n = coords.length;
+    if (!n) return;
+    ctx.moveTo(coords[0].x, coords[0].y);
+    if (n === 1) return;
+    if (n === 2) {
+      ctx.lineTo(coords[1].x, coords[1].y);
+      return;
+    }
 
-    function draw() {
+    const dx = [];
+    const dy = [];
+    const slopes = [];
+    for (let i = 0; i < n - 1; i += 1) {
+      const deltaX = Math.max(1e-6, coords[i + 1].x - coords[i].x);
+      const deltaY = coords[i + 1].y - coords[i].y;
+      dx.push(deltaX);
+      dy.push(deltaY);
+      slopes.push(deltaY / deltaX);
+    }
+
+    const tangents = [slopes[0]];
+    for (let i = 1; i < n - 1; i += 1) {
+      if (slopes[i - 1] * slopes[i] <= 0) {
+        tangents.push(0);
+      } else {
+        tangents.push((slopes[i - 1] + slopes[i]) / 2);
+      }
+    }
+    tangents.push(slopes[n - 2]);
+
+    for (let i = 0; i < n - 1; i += 1) {
+      if (Math.abs(slopes[i]) < 1e-9) {
+        tangents[i] = 0;
+        tangents[i + 1] = 0;
+      } else {
+        const a = tangents[i] / slopes[i];
+        const b = tangents[i + 1] / slopes[i];
+        const hypot = Math.hypot(a, b);
+        if (hypot > 3) {
+          const scale = 3 / hypot;
+          tangents[i] = scale * a * slopes[i];
+          tangents[i + 1] = scale * b * slopes[i];
+        }
+      }
+    }
+
+    for (let i = 0; i < n - 1; i += 1) {
+      const seg = dx[i] / 3;
+      ctx.bezierCurveTo(
+        coords[i].x + seg,
+        coords[i].y + tangents[i] * seg,
+        coords[i + 1].x - seg,
+        coords[i + 1].y - tangents[i + 1] * seg,
+        coords[i + 1].x,
+        coords[i + 1].y
+      );
+    }
+  }
+
+  function createChartInstance(canvas) {
+    const inst = {
+      points: [],
+      options: {},
+      geometry: null,
+      hoveredIndex: -1,
+      observer: null,
+      draw: null
+    };
+
+    inst.draw = function () {
+      const points = inst.points;
       const palette = readThemePalette();
       const setup = setupCanvas(canvas);
-      const ctx = setup.ctx, width = setup.width, height = setup.height;
+      const ctx = setup.ctx;
+      const width = setup.width;
+      const height = setup.height;
       ctx.clearRect(0, 0, width, height);
-      const pad = { left: 48, right: 12, top: 12, bottom: 24 };
+
+      const pad = { left: 46, right: 50, top: 14, bottom: 24 };
       const plotW = Math.max(1, width - pad.left - pad.right);
       const plotH = Math.max(1, height - pad.top - pad.bottom);
-      const maxStack = Math.max(1, ...points.map(function (p) {
-        return (Number(p.input) || 0) + (Number(p.cache_read) || 0) + (Number(p.output) || 0) + (Number(p.reasoning) || 0);
-      }));
-      const maxTotal = Math.max(1, ...points.map(function (p) {
-        return Number(p.cumulative_total === undefined ? p.total : p.cumulative_total) || 0;
-      }));
 
-      ctx.font = "11px Cascadia Mono, Consolas, monospace";
+      let rawMaxStack = 0;
+      let rawMaxTotal = 0;
+      points.forEach(function (p) {
+        const stack = (Number(p.input) || 0) + (Number(p.cache_read) || 0) + (Number(p.output) || 0) + (Number(p.reasoning) || 0);
+        const total = Number(p.cumulative_total === undefined ? p.total : p.cumulative_total) || 0;
+        if (stack > rawMaxStack) rawMaxStack = stack;
+        if (total > rawMaxTotal) rawMaxTotal = total;
+      });
+
+      const stackScale = niceScale(rawMaxStack || 3000, 3);
+      const totalScale = niceScale(rawMaxTotal || stackScale.max, 3);
+
+      ctx.font = '500 11px "JetBrains Mono", "Cascadia Mono", "Consolas", monospace';
       ctx.textBaseline = "middle";
+
       for (let grid = 0; grid <= 3; grid += 1) {
-        const y = pad.top + plotH * grid / 3;
+        const rawY = pad.top + plotH * (grid / 3);
+        const alignedY = Math.round(rawY) + 0.5;
+        ctx.save();
         ctx.beginPath();
-        ctx.moveTo(pad.left, y);
-        ctx.lineTo(width - pad.right, y);
-        ctx.strokeStyle = palette.grid;
+        if (grid < 3) {
+          ctx.setLineDash([2, 3]);
+          ctx.strokeStyle = palette.grid;
+        } else {
+          ctx.setLineDash([]);
+          ctx.strokeStyle = palette.axis;
+        }
         ctx.lineWidth = 1;
+        ctx.moveTo(pad.left, alignedY);
+        ctx.lineTo(width - pad.right, alignedY);
         ctx.stroke();
+        ctx.restore();
+
+        const leftVal = grid === 3 ? 0 : stackScale.max * (1 - grid / 3);
         ctx.fillStyle = palette.text;
         ctx.textAlign = "right";
-        ctx.fillText(ACM.fmtCompact(maxStack * (1 - grid / 3)), pad.left - 8, y);
+        ctx.fillText(grid === 3 ? "0" : ACM.fmtCompact(leftVal), pad.left - 8, rawY);
+
+        if (points.length && (grid === 0 || grid === 1 || grid === 2)) {
+          const rightVal = totalScale.max * (1 - grid / 3);
+          ctx.fillStyle = grid === 0 ? palette.line : palette.text;
+          ctx.textAlign = "left";
+          ctx.fillText(ACM.fmtCompact(rightVal), width - pad.right + 8, rawY);
+        }
       }
 
-      geometry = { points: points, pad: pad, plotW: plotW, plotH: plotH, width: width, height: height };
+      inst.geometry = { points: points, pad: pad, plotW: plotW, plotH: plotH, width: width, height: height };
       if (!points.length) return;
 
       const step = plotW / points.length;
-      const barWidth = Math.max(4, Math.min(22, step * 0.52));
+      const barWidth = Math.max(4, Math.min(20, step * 0.48));
 
-      if (hoveredIndex >= 0 && hoveredIndex < points.length) {
+      if (inst.hoveredIndex >= 0 && inst.hoveredIndex < points.length) {
         ctx.fillStyle = palette.hover;
-        ctx.fillRect(pad.left + step * hoveredIndex, pad.top, step, plotH);
+        ctx.fillRect(pad.left + step * inst.hoveredIndex, pad.top, step, plotH);
+      }
+
+      const curveCoords = points.map(function (point, index) {
+        const cx = pad.left + step * index + step / 2;
+        const val = Math.max(0, Number(point.cumulative_total === undefined ? point.total : point.cumulative_total) || 0);
+        const cy = pad.top + plotH - Math.min(1, val / totalScale.max) * plotH;
+        return { x: cx, y: cy, value: val };
+      });
+
+      if (curveCoords.length >= 2) {
+        const areaGrad = ctx.createLinearGradient(0, pad.top, 0, pad.top + plotH);
+        areaGrad.addColorStop(0, palette.lineArea);
+        areaGrad.addColorStop(1, "rgba(0, 0, 0, 0)");
+        ctx.save();
+        ctx.beginPath();
+        traceMonotoneCurve(ctx, curveCoords);
+        ctx.lineTo(curveCoords[curveCoords.length - 1].x, pad.top + plotH);
+        ctx.lineTo(curveCoords[0].x, pad.top + plotH);
+        ctx.closePath();
+        ctx.fillStyle = areaGrad;
+        ctx.fill();
+        ctx.restore();
       }
 
       const parts = [
@@ -120,110 +244,168 @@
 
       points.forEach(function (point, index) {
         const x = pad.left + step * index + (step - barWidth) / 2;
-        const activeParts = parts.filter(function (part) { return Math.max(0, Number(point[part[0]]) || 0) > 0; });
-        let y = pad.top + plotH;
-        activeParts.forEach(function (part, partIdx) {
+        const activeParts = [];
+        let stackSum = 0;
+        parts.forEach(function (part) {
           const amount = Math.max(0, Number(point[part[0]]) || 0);
-          const barHeight = amount / maxStack * plotH;
-          y -= barHeight;
-          ctx.fillStyle = part[1];
-          if (partIdx === activeParts.length - 1) drawRoundedTopRect(ctx, x, y, barWidth, barHeight, 3);
-          else ctx.fillRect(x, y, barWidth, barHeight);
+          if (amount > 0) {
+            activeParts.push({ color: part[1], amount: amount });
+            stackSum += amount;
+          }
         });
 
-        const showLabel = index === 0 || index === points.length - 1 || points.length <= 7 || (points.length > 7 && index === Math.floor(points.length / 2));
+        if (stackSum > 0) {
+          const totalBarH = Math.min(plotH, Math.max(1.5, (stackSum / stackScale.max) * plotH));
+          const topY = pad.top + plotH - totalBarH;
+          ctx.save();
+          roundedTopPath(ctx, x, topY, barWidth, totalBarH, 3.5);
+          ctx.clip();
+
+          let cursorY = pad.top + plotH;
+          activeParts.forEach(function (seg, segIdx) {
+            const segH = (seg.amount / stackSum) * totalBarH;
+            cursorY -= segH;
+            ctx.fillStyle = seg.color;
+            ctx.fillRect(x, cursorY, barWidth, segH + 0.4);
+            if (segIdx < activeParts.length - 1 && segH >= 3) {
+              ctx.fillStyle = palette.surface;
+              ctx.fillRect(x, cursorY - 0.4, barWidth, 0.8);
+            }
+          });
+          ctx.restore();
+        }
+
+        const showLabel = index === 0
+          || index === points.length - 1
+          || points.length <= 6
+          || (points.length > 6 && index === Math.floor(points.length / 2));
         if (showLabel) {
           ctx.fillStyle = palette.text;
           ctx.textAlign = "center";
           const time = point.timestamp ? ACM.fmtTime(point.timestamp, false).slice(0, 5) : String(index + 1);
-          ctx.fillText(time, x + barWidth / 2, height - 9);
+          ctx.fillText(time, pad.left + step * index + step / 2, height - 9);
         }
       });
 
+      ctx.save();
       ctx.beginPath();
-      points.forEach(function (point, index) {
-        const x = pad.left + step * index + step / 2;
-        const value = Math.max(0, Number(point.cumulative_total === undefined ? point.total : point.cumulative_total) || 0);
-        const y = pad.top + plotH - Math.min(1, value / maxTotal) * plotH;
-        if (index === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
-      });
+      traceMonotoneCurve(ctx, curveCoords);
       ctx.strokeStyle = palette.line;
       ctx.lineWidth = 1.75;
+      ctx.lineCap = "round";
+      ctx.lineJoin = "round";
       ctx.stroke();
+      ctx.restore();
 
-      points.forEach(function (point, index) {
-        const x = pad.left + step * index + step / 2;
-        const value = Math.max(0, Number(point.cumulative_total === undefined ? point.total : point.cumulative_total) || 0);
-        const y = pad.top + plotH - Math.min(1, value / maxTotal) * plotH;
-        const r = index === hoveredIndex ? 3.5 : 2.1;
+      const focusIdx = (inst.hoveredIndex >= 0 && inst.hoveredIndex < curveCoords.length)
+        ? inst.hoveredIndex
+        : (curveCoords.length === 1 ? 0 : -1);
+
+      if (focusIdx >= 0) {
+        const focus = curveCoords[focusIdx];
+        if (inst.hoveredIndex >= 0) {
+          const crossX = Math.round(focus.x) + 0.5;
+          ctx.save();
+          ctx.beginPath();
+          ctx.setLineDash([3, 3]);
+          ctx.strokeStyle = palette.crosshair;
+          ctx.lineWidth = 1;
+          ctx.moveTo(crossX, pad.top);
+          ctx.lineTo(crossX, pad.top + plotH);
+          ctx.stroke();
+          ctx.restore();
+        }
+
         ctx.beginPath();
-        ctx.arc(x, y, r, 0, Math.PI * 2);
-        ctx.fillStyle = palette.line;
+        ctx.arc(focus.x, focus.y, 6, 0, Math.PI * 2);
+        ctx.fillStyle = palette.lineHalo;
         ctx.fill();
-      });
-    }
 
-    observe(canvas, draw);
-    draw();
+        ctx.beginPath();
+        ctx.arc(focus.x, focus.y, 3.6, 0, Math.PI * 2);
+        ctx.fillStyle = palette.surface;
+        ctx.fill();
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = palette.line;
+        ctx.stroke();
+      }
+    };
 
-    const prior = pointerHandlers.get(canvas);
-    if (prior) {
-      canvas.removeEventListener("pointermove", prior.move);
-      canvas.removeEventListener("pointerleave", prior.leave);
-    }
-
-    const move = function (event) {
-      if (!geometry || !geometry.points.length || typeof options.onHover !== "function") return;
-      const rect = canvas.getBoundingClientRect();
-      const x = event.clientX - rect.left;
-      if (x < geometry.pad.left || x > geometry.width - geometry.pad.right) {
-        if (hoveredIndex !== -1) { hoveredIndex = -1; draw(); }
-        options.onHover(null, null);
+    const emitHover = function () {
+      const cb = inst.options && inst.options.onHover;
+      if (typeof cb !== "function") return;
+      if (!inst.geometry || !inst.points.length || inst.hoveredIndex < 0 || inst.hoveredIndex >= inst.points.length) {
+        cb(null, null);
         return;
       }
-      const step = geometry.plotW / geometry.points.length;
-      const index = Math.max(0, Math.min(geometry.points.length - 1, Math.floor((x - geometry.pad.left) / step)));
-      if (index !== hoveredIndex) { hoveredIndex = index; draw(); }
-      options.onHover(geometry.points[index], {
-        index: index,
-        barCenterX: geometry.pad.left + step * index + step / 2,
-        width: geometry.width
+      const step = inst.geometry.plotW / inst.points.length;
+      cb(inst.points[inst.hoveredIndex], {
+        index: inst.hoveredIndex,
+        barCenterX: inst.geometry.pad.left + step * inst.hoveredIndex + step / 2,
+        width: inst.geometry.width
       });
     };
 
-    const leave = function () {
-      if (hoveredIndex !== -1) { hoveredIndex = -1; draw(); }
-      if (typeof options.onHover === "function") options.onHover(null, null);
+    const onPointerMove = function (event) {
+      if (!inst.geometry || !inst.points.length) return;
+      const rect = canvas.getBoundingClientRect();
+      const x = event.clientX - rect.left;
+      if (x < inst.geometry.pad.left || x > inst.geometry.width - inst.geometry.pad.right) {
+        if (inst.hoveredIndex !== -1) {
+          inst.hoveredIndex = -1;
+          inst.draw();
+          emitHover();
+        }
+        return;
+      }
+      const step = inst.geometry.plotW / inst.points.length;
+      const nextIdx = Math.max(0, Math.min(inst.points.length - 1, Math.floor((x - inst.geometry.pad.left) / step)));
+      if (nextIdx !== inst.hoveredIndex) {
+        inst.hoveredIndex = nextIdx;
+        inst.draw();
+        emitHover();
+      }
     };
 
-    canvas.addEventListener("pointermove", move, { passive: true });
-    canvas.addEventListener("pointerleave", leave, { passive: true });
-    pointerHandlers.set(canvas, { move: move, leave: leave });
-    return { redraw: draw };
-  };
-
-  ACM.renderGauge = function (canvas, valuePct, opts) {
-    if (!canvas) return { redraw: function () {} };
-    const options = opts || {};
-    function draw() {
-      const setup = setupCanvas(canvas), ctx = setup.ctx, width = setup.width, height = setup.height;
-      ctx.clearRect(0, 0, width, height);
-      const cx = width / 2, cy = height * 0.79, radius = Math.min(width * 0.37, height * 0.7);
-      const start = Math.PI, end = Math.PI * 2;
-      ctx.beginPath(); ctx.arc(cx, cy, radius, start, end); ctx.strokeStyle = "rgba(148,163,184,.17)"; ctx.lineWidth = 7; ctx.lineCap = "round"; ctx.stroke();
-      const hasValue = valuePct !== null && valuePct !== undefined && valuePct !== "" && typeof valuePct !== "boolean";
-      const value = hasValue ? Number(valuePct) : NaN;
-      if (Number.isFinite(value)) {
-        const clamped = Math.max(0, Math.min(100, value));
-        const color = clamped >= 90 ? "#fb7185" : clamped >= 75 ? "#fbbf24" : options.color || "#38bdf8";
-        ctx.beginPath(); ctx.arc(cx, cy, radius, start, start + (end - start) * clamped / 100); ctx.strokeStyle = color; ctx.lineWidth = 7; ctx.lineCap = "round"; ctx.stroke();
-      } else {
-        ctx.beginPath(); ctx.arc(cx, cy, radius, start, end); ctx.strokeStyle = "rgba(148,163,184,.28)"; ctx.lineWidth = 2; ctx.setLineDash([3, 4]); ctx.stroke(); ctx.setLineDash([]);
+    const onPointerLeave = function () {
+      if (inst.hoveredIndex !== -1) {
+        inst.hoveredIndex = -1;
+        inst.draw();
       }
-      ctx.beginPath(); ctx.arc(cx, cy, 2.5, 0, Math.PI * 2); ctx.fillStyle = "#8292a8"; ctx.fill();
+      emitHover();
+    };
+
+    if (typeof ResizeObserver === "function") {
+      inst.observer = new ResizeObserver(function () { inst.draw(); });
+      inst.observer.observe(canvas);
+    } else {
+      window.addEventListener("resize", inst.draw, { passive: true });
     }
-    observe(canvas, draw);
-    draw();
-    return { redraw: draw };
+
+    canvas.addEventListener("pointermove", onPointerMove, { passive: true });
+    canvas.addEventListener("pointerleave", onPointerLeave, { passive: true });
+    inst.syncHover = emitHover;
+    return inst;
+  }
+
+  ACM.renderTokenChart = function (canvas, series, opts) {
+    if (!canvas) return { redraw: function () {} };
+    let inst = instances.get(canvas);
+    if (!inst) {
+      inst = createChartInstance(canvas);
+      instances.set(canvas, inst);
+    }
+    inst.points = Array.isArray(series) ? series.slice(-24) : [];
+    inst.options = opts || {};
+    if (inst.hoveredIndex >= inst.points.length) {
+      inst.hoveredIndex = -1;
+    }
+    inst.draw();
+    if (inst.hoveredIndex >= 0) {
+      inst.syncHover();
+    } else if (inst.options && typeof inst.options.onHover === "function" && !inst.points.length) {
+      inst.options.onHover(null, null);
+    }
+    return { redraw: inst.draw };
   };
 })(window.ACM);

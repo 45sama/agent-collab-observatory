@@ -72,6 +72,8 @@ def apply_ephemeral_override(args: list[str]) -> list[str]:
     i = 1
     while i < len(args):
         tok = args[i]
+        if tok == "--":
+            rest.extend(args[i:]); break
         nxt = args[i + 1] if i + 1 < len(args) else None
         if use_effort and tok in ("-c", "--config") and nxt is not None and nxt.startswith("model_reasoning_effort="):
             i += 2
@@ -79,8 +81,17 @@ def apply_ephemeral_override(args: list[str]) -> list[str]:
         if use_model and tok in ("-m", "--model") and nxt is not None:
             i += 2
             continue
+        if use_model and (tok.startswith("--model=") or tok.startswith("-m=")):
+            i += 1
+            continue
         if use_cwd and tok in ("-C", "--cd") and nxt is not None:
             i += 2
+            continue
+        if use_cwd and (tok.startswith("--cd=") or tok.startswith("-C=")):
+            i += 1
+            continue
+        if use_effort and (tok.startswith("--config=model_reasoning_effort=") or tok.startswith("-c=model_reasoning_effort=")):
+            i += 1
             continue
         rest.append(tok)
         i += 1

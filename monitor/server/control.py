@@ -54,8 +54,15 @@ def _atomic_write(path: Path, data: bytes) -> None:
             stream.write(data)
             stream.flush()
             os.fsync(stream.fileno())
-        os.replace(temp_name, path)
-        temp_name = None
+        for attempt in range(5):
+            try:
+                os.replace(temp_name, path)
+                temp_name = None
+                break
+            except PermissionError:
+                if attempt == 4:
+                    raise
+                time.sleep(0.01 * (2 ** attempt))
     finally:
         if temp_name:
             try:
@@ -69,12 +76,11 @@ def _atomic_json(path: Path, value: Any) -> None:
 
 
 @contextlib.contextmanager
-def gate_file_lock(runtime_dir: Path):
-    """Serialize gate changes with the bridge's final gate check and process launch."""
+def _file_lock(runtime_dir: Path, filename: str, *, symlink_error: str, timeout_error: str, timeout: float = 30.0):
     runtime_dir.mkdir(parents=True, exist_ok=True)
-    path = runtime_dir / ".gate.lock"
+    path = runtime_dir / filename
     if path.is_symlink():
-        raise OSError("gate_lock_symlink_rejected")
+        raise OSError(symlink_error)
     flags = os.O_CREAT | os.O_RDWR | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0)
     fd = os.open(path, flags, 0o600)
     stream = os.fdopen(fd, "r+b", buffering=0)
@@ -83,9 +89,9 @@ def gate_file_lock(runtime_dir: Path):
         if os.fstat(stream.fileno()).st_size == 0:
             stream.write(b"\0")
         stream.seek(0)
+        deadline = time.monotonic() + timeout
         if os.name == "nt":
             import msvcrt
-            deadline = time.monotonic() + 30
             while True:
                 stream.seek(0)
                 try:
@@ -94,12 +100,19 @@ def gate_file_lock(runtime_dir: Path):
                     break
                 except OSError:
                     if time.monotonic() >= deadline:
-                        raise TimeoutError("gate_lock_timeout")
+                        raise TimeoutError(timeout_error)
                     time.sleep(0.01)
         else:
             import fcntl
-            fcntl.flock(stream.fileno(), fcntl.LOCK_EX)
-            locked = True
+            while True:
+                try:
+                    fcntl.flock(stream.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    locked = True
+                    break
+                except BlockingIOError:
+                    if time.monotonic() >= deadline:
+                        raise TimeoutError(timeout_error)
+                    time.sleep(0.01)
         yield
     finally:
         if locked:
@@ -111,6 +124,13 @@ def gate_file_lock(runtime_dir: Path):
                 import fcntl
                 fcntl.flock(stream.fileno(), fcntl.LOCK_UN)
         stream.close()
+
+
+@contextlib.contextmanager
+def gate_file_lock(runtime_dir: Path):
+    """Serialize gate changes with the bridge's final gate check and process launch."""
+    with _file_lock(runtime_dir, ".gate.lock", symlink_error="gate_lock_symlink_rejected", timeout_error="gate_lock_timeout"):
+        yield
 
 
 def _load_json(path: Path, fallback: Any) -> Any:
@@ -220,7 +240,7 @@ def update_config(runtime_dir: Path, body: dict[str, Any]) -> dict[str, Any]:
         return _commit(runtime_dir, state)
 
 
-def _read_interventions(runtime_dir: Path) -> list[dict[str, Any]]:
+def _read_interventions_unlocked(runtime_dir: Path) -> list[dict[str, Any]]:
     path = runtime_dir / "interventions.jsonl"
     if not path.exists():
         return []
@@ -248,6 +268,17 @@ def _read_interventions(runtime_dir: Path) -> list[dict[str, Any]]:
     return result[-500:]
 
 
+@contextlib.contextmanager
+def _interventions_lock(runtime_dir: Path):
+    with _file_lock(runtime_dir, ".interventions.lock", symlink_error="interventions_lock_symlink_rejected", timeout_error="interventions_lock_timeout"):
+        yield
+
+
+def _read_interventions(runtime_dir: Path) -> list[dict[str, Any]]:
+    with _LOCK, _interventions_lock(runtime_dir):
+        return _read_interventions_unlocked(runtime_dir)
+
+
 def list_interventions(runtime_dir: Path) -> list[dict[str, Any]]:
     return _read_interventions(runtime_dir)
 
@@ -267,16 +298,16 @@ def enqueue_intervention(runtime_dir: Path, body: dict[str, Any]) -> tuple[dict[
     item = {"id": uuid.uuid4().hex, "created_at": _utc_now(),
             "target": target, "priority": priority, "action": action,
             "message": config.redact_text(message.strip(), 2000), "status": "pending"}
-    with _LOCK:
-        items = _read_interventions(runtime_dir)
+    with _LOCK, _interventions_lock(runtime_dir):
+        items = _read_interventions_unlocked(runtime_dir)
         items.append(item)
         if len(items) > 500:
-            pending = [entry for entry in items if entry.get("status") == "pending"]
-            resolved = [entry for entry in items if entry.get("status") != "pending"]
             excess = len(items) - 500
-            if len(resolved) < excess:
+            terminal = [i for i, entry in enumerate(items) if entry.get("status") in {"applied", "dismissed"}]
+            if len(terminal) < excess:
                 raise OverflowError("intervention_queue_full")
-            items = resolved[excess:] + pending
+            drop = set(terminal[:excess])
+            items = [entry for i, entry in enumerate(items) if i not in drop]
         _save_interventions(runtime_dir, items)
     return item, sum(entry.get("status") == "pending" for entry in items)
 
@@ -285,8 +316,8 @@ def transition_intervention(runtime_dir: Path, body: dict[str, Any]) -> tuple[di
     ident, status = body.get("id"), body.get("status")
     if not isinstance(ident, str) or not re.fullmatch(r"[a-f0-9]{32}", ident) or status not in STATUSES - {"pending"}:
         raise ValueError("invalid_intervention_transition")
-    with _LOCK:
-        items = _read_interventions(runtime_dir)
+    with _LOCK, _interventions_lock(runtime_dir):
+        items = _read_interventions_unlocked(runtime_dir)
         for item in items:
             if item.get("id") == ident:
                 old = item.get("status")

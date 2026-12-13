@@ -46,6 +46,11 @@ class MonitorServer(ThreadingHTTPServer):
             raise ValueError("non_loopback_bind_refused")
         super().__init__(address, handler)
         self.token = token
+        self.bootstrap_code = secrets.token_urlsafe(24)
+        self.bootstrap_expires = time.monotonic() + 120.0
+        self.bootstrap_lock = threading.Lock()
+        self.snapshot_lock = threading.RLock()
+        self.snapshot_cache = {}
         self.port_number = int(self.server_address[1])
         self.stop_event = threading.Event()
         self.runtime_dir = runtime_dir.resolve()
@@ -70,6 +75,22 @@ class MonitorServer(ThreadingHTTPServer):
         return ag_sessions, codex_sessions, codex_map
 
     def _snapshot(self, query: dict[str, list[str]]) -> tuple[dict, int]:
+        raw_limit = (query.get("limit") or [str(config.MAX_TIMELINE_EVENTS)])[0]
+        try: normalized_limit = max(1, min(config.MAX_TIMELINE_EVENTS_HARD, int(raw_limit)))
+        except (TypeError, ValueError): normalized_limit = config.MAX_TIMELINE_EVENTS
+        ag_key = (query.get("ag") or [None])[0]
+        codex_key = (query.get("codex") or [None])[0]
+        signature = self._source_signature()
+        key = (ag_key, codex_key, normalized_limit, signature)
+        with self.snapshot_lock:
+            cached = self.snapshot_cache.get(key)
+            if cached is not None: return json.loads(json.dumps(cached)), cached["total_events_before_cap"]
+            result = self._build_snapshot(query)
+            self.snapshot_cache[key] = json.loads(json.dumps(result[0]))
+            while len(self.snapshot_cache) > 16: self.snapshot_cache.pop(next(iter(self.snapshot_cache)))
+            return result
+
+    def _build_snapshot(self, query: dict[str, list[str]]) -> tuple[dict, int]:
         ag_sessions, codex_sessions, codex_map = self._session_data()
         models_info, configured_model, deepseek_configured = self.deepseek_service.model_identity()
         ag_id = (query.get("ag") or [None])[0]
@@ -78,6 +99,7 @@ class MonitorServer(ThreadingHTTPServer):
             ag_id = ag_sessions[0]["id"]
         if not codex_id and codex_sessions:
             codex_id = codex_sessions[0]["id"]
+        state = control.load_state(self.runtime_dir)
         ag = {"available": False, "events": [], "parse_warnings": 0}
         codex = {"available": False, "events": [], "series": [], "parse_warnings": 0}
         warnings = 0
@@ -85,7 +107,7 @@ class MonitorServer(ThreadingHTTPServer):
             if not any(item["id"] == ag_id for item in ag_sessions):
                 raise KeyError("antigravity_session_not_found")
             ag = parsers.parse_antigravity(self.antigravity_root, ag_id, models_info)
-            ag["context_window"] = control.load_state(self.runtime_dir)["budgets"]["gemini_context_window"]
+            ag["context_window"] = state["budgets"]["gemini_context_window"]
             ag["context_used_percent"] = min(100.0, ag.get("latest_context_tokens", 0) / ag["context_window"] * 100) if ag.get("latest_context_tokens") is not None else None
             warnings += ag.get("parse_warnings", 0)
         if codex_id:
@@ -96,13 +118,13 @@ class MonitorServer(ThreadingHTTPServer):
         pal = parsers.parse_pal_log(self.pal_log)
         warnings += pal.get("parse_warnings", 0)
         bridge_path = self.runtime_dir / "bridge_runs.jsonl"
-        bridge_events, bridge_warnings = parsers.parse_bridge_runs(bridge_path)
+        raw_bridge = []; bridge_parse_warnings = 0
+        if bridge_path.is_file(): raw_bridge, bridge_parse_warnings, _ = config.read_jsonl(bridge_path)
+        bridge_events, bridge_warnings = parsers.parse_bridge_runs(bridge_path, raw_bridge, bridge_parse_warnings)
         warnings += bridge_warnings
-        raw_bridge, _, _ = config.read_jsonl(bridge_path) if bridge_path.is_file() else ([], 0, False)
         bridge_runs = []
         for row in raw_bridge[-100:]:
             bridge_runs.append(config.redact_value(row))
-        state = control.load_state(self.runtime_dir)
         deepseek_data = parsers.parse_deepseek_usage(
             self.provider_usage_log, models_info,
             state["budgets"].get("deepseek_context_window", 128_000),
@@ -130,6 +152,11 @@ class MonitorServer(ThreadingHTTPServer):
                                          meta_priority=item.get("priority"), meta_action=item.get("action"), meta_id=item_id))
         events.sort(key=lambda event: (event.get("sort_ms", 0), event.get("seq", 0)))
         total_events = len(events)
+        agent_counts = {key: 0 for key in ("gemini", "pal", "codex", "deepseek", "user")}
+        for event in events:
+            agent = event.get("agent")
+            if agent in agent_counts: agent_counts[agent] += 1
+        agent_counts["total"] = total_events
         raw_limit = (query.get("limit") or [str(config.MAX_TIMELINE_EVENTS)])[0]
         try:
             limit = max(1, min(config.MAX_TIMELINE_EVENTS_HARD, int(raw_limit)))
@@ -143,9 +170,11 @@ class MonitorServer(ThreadingHTTPServer):
             "codex": {key: value for key, value in codex.items() if key != "events"},
             "deepseek": {key: value for key, value in deepseek_data.items() if key != "events"},
             "pal": {key: value for key, value in pal.items() if key != "events"},
-            "bridge_runs": bridge_runs, "active_run": active_run or None, "control": state,
+            "bridge_runs": bridge_runs, "active_run": active_run or None,
+            "control": {**state, "available_codex_models": sorted(control._valid_models(self.runtime_dir))},
+            "shim_sync_enabled": self.shim_sync_enabled,
             "interventions": interventions, "timeline": events,
-            "total_events_before_cap": total_events, "parse_warnings": warnings,
+            "total_events_before_cap": total_events, "agent_counts": agent_counts, "parse_warnings": warnings,
         }
         return snapshot, total_events
 
@@ -229,12 +258,22 @@ class Handler(BaseHTTPRequestHandler):
         return
 
     def handle_expect_100(self) -> bool:
+        if not self._valid_host():
+            self.close_connection = True
+            return False
         path = urlsplit(getattr(self, "path", "")).path
         if not path.startswith("/api/"):
             self.close_connection = True
             self._error(404, "not_found")
             return False
-        if not self._api_guard():
+        if path == "/api/auth/exchange":
+            origin = self.headers.get("Origin")
+            allowed = {f"http://127.0.0.1:{self.server.port_number}", f"http://localhost:{self.server.port_number}"}
+            if origin is not None and origin not in allowed:
+                self.close_connection = True
+                self._error(403, "origin_rejected")
+                return False
+        elif not self._api_guard():
             self.close_connection = True
             return False
         raw_length = self.headers.get("Content-Length")
@@ -267,6 +306,17 @@ class Handler(BaseHTTPRequestHandler):
         status = code if isinstance(code, int) and 400 <= code <= 599 else 500
         body = b"Method not allowed" if status == 501 else b"Bad request"
         self._bytes(405 if status == 501 else status, body, "text/plain; charset=utf-8", api=False, head=getattr(self, "command", "") == "HEAD")
+
+    def _valid_host(self) -> bool:
+        host = self.headers.get("Host", "").strip().lower()
+        port = self.server.port_number
+        allowed = {f"127.0.0.1:{port}", f"localhost:{port}", f"[::1]:{port}"}
+        if port == 80:
+            allowed |= {"127.0.0.1", "localhost", "[::1]"}
+        if host not in allowed:
+            self._json(421, {"error": "host_rejected"})
+            return False
+        return True
 
     def _headers(self, api: bool = False) -> None:
         self.send_header("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'")
@@ -348,6 +398,7 @@ class Handler(BaseHTTPRequestHandler):
         return value
 
     def do_GET(self) -> None:
+        if not self._valid_host(): return
         split = urlsplit(self.path)
         if split.path.startswith("/api/"):
             if not self._api_guard():
@@ -374,6 +425,7 @@ class Handler(BaseHTTPRequestHandler):
         self._static(split.path, head=False)
 
     def do_HEAD(self) -> None:
+        if not self._valid_host(): return
         split = urlsplit(self.path)
         if split.path.startswith("/api/"):
             if not self._api_guard():
@@ -383,26 +435,51 @@ class Handler(BaseHTTPRequestHandler):
             self._static(split.path, head=True)
 
     def do_POST(self) -> None:
+        if not self._valid_host(): return
         split = urlsplit(self.path)
         if not split.path.startswith("/api/"):
             self.close_connection = True
             self._error(404, "not_found")
             return
-        if not self._api_guard():
+        if split.path != "/api/auth/exchange" and not self._api_guard():
             self.close_connection = True
             return
+        if split.path == "/api/auth/exchange":
+            origin = self.headers.get("Origin")
+            allowed = {f"http://127.0.0.1:{self.server.port_number}", f"http://localhost:{self.server.port_number}"}
+            if origin is not None and origin not in allowed:
+                self._error(403, "origin_rejected"); return
         body = self._read_json_body()
         if body is None:
             return
         runtime = self.server.runtime_dir
         try:
-            if split.path == "/api/deepseek/refresh-balance":
+            if split.path == "/api/auth/exchange":
+                code = body.get("code")
+                with self.server.bootstrap_lock:
+                    valid = isinstance(code, str) and self.server.bootstrap_code is not None and time.monotonic() < self.server.bootstrap_expires and hmac.compare_digest(code, self.server.bootstrap_code)
+                    if valid: self.server.bootstrap_code = None
+                if not valid:
+                    self._error(401, "invalid_or_expired_code")
+                else:
+                    self._json(200, {"ok": True, "token": self.server.token})
+            elif split.path == "/api/deepseek/refresh-balance":
                 try:
                     balance = self.server.deepseek_service.get_balance_snapshot(force=True)
                 except deepseek.RefreshRateLimited:
                     self._error(429, "rate_limited")
                     return
-                self._json(200, {"ok": True, "balance": balance})
+                except TimeoutError:
+                    cached_bal = self.server.deepseek_service.get_balance_snapshot()
+                    self._json(504, {"ok": False, "error": "timeout", "balance": cached_bal, "deepseek": cached_bal})
+                    return
+                if balance.get("status") == "loading":
+                    self._json(504, {"ok": False, "error": "timeout", "balance": balance, "deepseek": balance})
+                elif balance.get("status") == "error":
+                    status = 504 if balance.get("error") in {"network_error", "request_failed"} else 502
+                    self._json(status, {"ok": False, "error": balance.get("error"), "balance": balance, "deepseek": balance})
+                else:
+                    self._json(200, {"ok": True, "balance": balance, "deepseek": balance})
             elif split.path == "/api/control/gate":
                 state = control.update_gate(runtime, body)
                 self._json(200, {"ok": True, "control": state})
@@ -429,6 +506,8 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(200, {"ok": True, "intervention": item, "pending_count": pending})
             else:
                 self._error(404, "not_found")
+        except TimeoutError:
+            self._error(503, "lock_timeout")
         except ValueError as exc:
             self._error(400, str(exc) or "invalid_request")
         except OverflowError:
@@ -448,6 +527,7 @@ class Handler(BaseHTTPRequestHandler):
         self._api_method_rejected()
 
     def _api_method_rejected(self) -> None:
+        if not self._valid_host(): return
         self.close_connection = True
         if urlsplit(self.path).path.startswith("/api/"):
             if not self._api_guard():
@@ -558,8 +638,9 @@ def main(argv: list[str] | None = None) -> int:
     except OSError as exc:
         print(f"Unable to start local monitor: {exc}", flush=True)
         return 2
-    url = f"http://127.0.0.1:{server.port_number}/#token={token}"
+    url = f"http://127.0.0.1:{server.port_number}/#code={server.bootstrap_code}"
     print(f"ACM_READY {url}", flush=True)
+    print(f"ACM_MANUAL_TOKEN {token}", flush=True)
     if args.open_browser and not args.no_browser:
         try:
             webbrowser.open(url, new=2)

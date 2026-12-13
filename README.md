@@ -122,11 +122,11 @@ python -m venv .venv
 
 ## 安全与隐私设计
 
-- **仅回环监听**：观测台后端强制只绑定 `127.0.0.1` / `localhost`，拒绝任何非回环地址。
-- **一次性会话令牌**：每次启动生成 256-bit 随机令牌，仅通过 URL `#token=` 片段传入浏览器并立即写入当前标签页 `sessionStorage` 后擦除 URL；所有 `/api/*` 请求必须携带 `X-ACM-Token` 请求头并校验 `Origin`。
-- **严格 CSP 与零 XSS 面**：响应强制 `Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' ...`；前端零 `innerHTML`、零内联脚本/样式、原型链污染防护。
-- **自动凭据脱敏**：前后端统一对 `sk-...`、`AIza...`、`Bearer ...`、`api_key` 等敏感字段脱敏；DeepSeek 余额服务严格限制目标主机为 `https://api.deepseek.com` 并禁用重定向。
-- **不自动改动全局配置**：默认只读本地日志；`codex_run_override.json` 写入需显式传入 `--enable-shim-sync`。
+- **仅回环监听与 Host 校验**：观测台后端强制只绑定 `127.0.0.1` / `localhost`，拒绝任何非回环地址，并对所有 HTTP 请求强制白名单校验 `Host` 头以防御 DNS Rebinding。
+- **一次性短 TTL 引导码 + 会话令牌**：每次启动生成 256-bit 会话令牌与 120 秒单次有效引导码，浏览器仅通过 URL `#code=` 片段打开并立即通过 `POST /api/auth/exchange` 兑换会话令牌存入 `sessionStorage`、擦除 URL（同时保留手动令牌解锁入口）；所有 `/api/*` 请求必须携带 `X-ACM-Token` 请求头并校验 `Origin`。
+- **严格 CSP 与零 XSS 面**：响应强制 `Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' ...`；前端零 `innerHTML`、零内联脚本/样式、零 `.style.*` 写入、原型链污染防护。
+- **双端一致的自动凭据脱敏**：前后端共享一致脱敏规则，统一覆盖 `CUSTOM_API_KEY=` / `DEEPSEEK_API_KEY=` / `X-ACM-Token` 等带前缀环境变量、AWS 密钥、JWT、PEM 私钥、`Basic`/`Bearer`、URL 凭据与 `sk-...`/`AIza...`；DeepSeek 余额服务严格限制目标主机为 `https://api.deepseek.com` 并禁用重定向。
+- **零依赖回归测试与不改全局配置**：默认只读本地日志；`codex_run_override.json` 写入需显式传入 `--enable-shim-sync`；内置零依赖标准库安全与性能回归测试（`python -m unittest discover -s monitor/tests -v`）。
 
 ---
 
