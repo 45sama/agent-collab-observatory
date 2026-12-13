@@ -1,0 +1,860 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark light">
+  <title>协作观测台 · Solar Observatory</title>
+  <link rel="icon" type="image/svg+xml" href="favicon.svg">
+  <link rel="stylesheet" href="solar.css">
+  <script defer src="js/namespace.js"></script>
+  <script defer src="js/demo_data.js"></script>
+  <script defer src="js/parser_client.js"></script>
+  <script defer src="js/api_client.js"></script>
+  <script defer src="js/charts.js"></script>
+  <script defer src="js/solar_wm.js"></script>
+  <script defer src="js/solar_app.js"></script>
+</head>
+<body class="solar-app">
+  <header class="topbar" id="top">
+    <div class="topbar-inner">
+      <div class="topbar-left">
+        <a class="brand" href="#top" aria-label="协作观测台首页">
+          <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span>
+          <span class="brand-title">协作观测台</span>
+        </a>
+        <div class="status-pill" id="status-pill" title="本地遥测连接状态与最后更新时间">
+          <span class="live-indicator" id="connection-dot"></span>
+          <span id="mode-label">演示数据</span>
+          <span class="status-sep" aria-hidden="true">·</span>
+          <span class="mono" id="clock-label">本地快照</span>
+        </div>
+      </div>
+
+      <div class="topbar-sessions" aria-label="会话切换">
+        <div class="session-switcher">
+          <div class="session-group">
+            <label for="ag-session"><i class="agent-dot sky-dot" aria-hidden="true"></i>Gemini</label>
+            <select id="ag-session" class="session-select session-select-wide" aria-label="Antigravity 会话"><option value="">演示会话</option></select>
+          </div>
+          <span class="session-divider" aria-hidden="true"></span>
+          <div class="session-group">
+            <label for="codex-session"><i class="agent-dot green-dot" aria-hidden="true"></i>Codex</label>
+            <select id="codex-session" class="session-select" aria-label="Codex Rollout 会话"><option value="">演示会话</option></select>
+          </div>
+        </div>
+      </div>
+
+      <div class="top-actions">
+        <a class="toolbar-btn view-switch-btn" id="switch-classic" href="index.html" title="切换到简洁看板视图（保持当前会话连接）">
+          <svg class="ui-icon" viewBox="0 0 16 16" aria-hidden="true"><rect x="2.2" y="2.5" width="11.6" height="4.2" rx="1"/><rect x="2.2" y="8.8" width="5.2" height="4.7" rx="1"/><rect x="9.1" y="8.8" width="4.7" height="4.7" rx="1"/></svg>
+          <span class="btn-label">简洁版</span>
+        </a>
+        <button class="toolbar-btn" id="toggle-orbits" type="button" aria-pressed="false" title="暂停或恢复行星公转">
+          <svg class="ui-icon icon-orbit-pause" viewBox="0 0 16 16" aria-hidden="true"><path d="M5.5 3.5v9M10.5 3.5v9"/></svg>
+          <svg class="ui-icon icon-orbit-play" viewBox="0 0 16 16" aria-hidden="true"><path d="M5 3.5 12.5 8 5 12.5Z"/></svg>
+          <span class="btn-label" id="orbit-toggle-label">公转中</span>
+        </button>
+        <button class="toolbar-btn" id="import-button" type="button" title="导入本地 JSONL / LOG 文件（也支持直接拖拽到页面）">
+          <svg class="ui-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.5v8M4.8 5.7 8 2.5l3.2 3.2M2.5 11.5v1.5a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1v-1.5"/></svg>
+          <span class="btn-label">导入</span>
+        </button>
+        <input id="file-picker" class="visually-hidden" type="file" accept=".jsonl,.log,application/json,text/plain" multiple>
+        <button class="toolbar-btn icon-only" id="theme-toggle" type="button" aria-label="切换浅色或深色星空主题" title="切换深色星空 / 浅色星图">
+          <svg class="ui-icon icon-sun" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="3"/><path d="M8 1.5v1.6M8 12.9v1.6M1.5 8h1.6M12.9 8h1.6M3.4 3.4l1.1 1.1M11.5 11.5l1.1 1.1M12.6 3.4l-1.1 1.1M4.5 11.5l-1.1 1.1"/></svg>
+          <svg class="ui-icon icon-moon" viewBox="0 0 16 16" aria-hidden="true"><path d="M13 9.7A5.4 5.4 0 0 1 6.3 3a5.5 5.5 0 1 0 6.7 6.7Z"/></svg>
+        </button>
+        <button class="toolbar-btn command-toggle" id="toggle-command" type="button" aria-controls="win-command" title="打开或聚焦总控中心窗口">
+          <span class="sidebar-dot" id="sidebar-dot" aria-hidden="true"></span>
+          <span class="btn-label">总控</span>
+          <span class="mini-badge hidden" id="sidebar-badge">0</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main class="solar-stage" id="solar-stage" aria-label="太阳系多 Agent 协作工作台">
+    <!-- Layer 0: Deep Space Starfield & Nebulae -->
+    <div class="cosmos-backdrop" aria-hidden="true">
+      <div class="nebula nebula-a"></div>
+      <div class="nebula nebula-b"></div>
+      <div class="nebula nebula-core"></div>
+      <canvas id="starfield-canvas" class="starfield-canvas"></canvas>
+    </div>
+
+    <!-- Floating Notice & Token Overlay -->
+    <div class="stage-overlay-top">
+      <div id="source-banner" class="notice-banner" role="status">
+        <span class="notice-symbol" aria-hidden="true">i</span>
+        <span id="source-message">演示快照 · 示例遥测不代表实时账户额度。</span>
+        <div class="notice-actions">
+          <button class="text-button hidden" id="exit-import-button" type="button">返回默认视图</button>
+          <button class="text-button hidden" id="unlock-button" type="button">输入会话令牌</button>
+        </div>
+      </div>
+
+      <form id="token-bar" class="token-bar hidden" autocomplete="off">
+        <label class="visually-hidden" for="token-input">本地会话令牌</label>
+        <input id="token-input" type="password" placeholder="粘贴启动器输出会话令牌或一次性引导码（仅存当前标签页）" spellcheck="false">
+        <button class="button button-primary" type="submit">连接</button>
+        <button class="button button-subtle" id="token-cancel" type="button">取消</button>
+      </form>
+    </div>
+
+    <!-- Layer 1: Elliptical Orbital Tracks -->
+    <svg id="orbit-svg" class="orbit-svg" aria-hidden="true"></svg>
+
+    <!-- Layer 2: Central Command Sun + 6 Orbiting Planet Modules -->
+    <div id="celestial-layer" class="celestial-layer">
+      <button class="solar-sun" id="sun-core" type="button" data-body-id="command" aria-label="总控模块 · 点击打开总控中心弹窗">
+        <span class="sun-corona" aria-hidden="true"></span>
+        <span class="sun-ring-outer" aria-hidden="true"></span>
+        <span class="sun-ring-inner" aria-hidden="true"></span>
+        <span class="sun-disc">
+          <span class="sun-kicker">COMMAND CORE</span>
+          <strong class="sun-title">总控模块</strong>
+          <span class="sun-gate-pill" id="sun-gate-pill">
+            <i class="agent-dot green-dot" id="sun-gate-dot" aria-hidden="true"></i>
+            <span id="sun-gate-text">门禁运行中</span>
+          </span>
+          <span class="sun-metrics mono" id="sun-metrics">0 事件 · 0 待处理</span>
+        </span>
+        <span class="celestial-state-pill hidden" id="state-pill-command">已打开</span>
+      </button>
+
+      <button class="solar-planet planet-sky" id="planet-models" type="button" data-body-id="models" data-orbit-index="0" aria-label="模型额度与上下文模块 · 点击打开独立弹窗">
+        <span class="planet-orb-wrap">
+          <span class="planet-halo" aria-hidden="true"></span>
+          <span class="planet-orb" aria-hidden="true">
+            <svg class="planet-glyph" viewBox="0 0 16 16"><circle cx="8" cy="8" r="4.5"/><path d="M8 3.5v9M3.5 8h9"/></svg>
+          </span>
+          <span class="celestial-state-pill hidden" id="state-pill-models">已打开</span>
+        </span>
+        <span class="planet-caption">
+          <span class="planet-title">模型额度</span>
+          <span class="planet-metric mono" id="metric-models">3 模型总览</span>
+        </span>
+      </button>
+
+      <button class="solar-planet planet-blue" id="planet-topology" type="button" data-body-id="topology" data-orbit-index="1" aria-label="协作路径模块 · 点击打开独立弹窗">
+        <span class="planet-orb-wrap">
+          <span class="planet-halo" aria-hidden="true"></span>
+          <span class="planet-orb" aria-hidden="true">
+            <svg class="planet-glyph" viewBox="0 0 16 16"><circle cx="3.5" cy="8" r="1.6"/><circle cx="8" cy="4" r="1.6"/><circle cx="12.5" cy="8" r="1.6"/><circle cx="8" cy="12" r="1.6"/><path d="M5 7 6.8 5.2M9.2 5.2 11 7M5 9l1.8 1.8M9.2 10.8 11 9"/></svg>
+          </span>
+          <span class="celestial-state-pill hidden" id="state-pill-topology">已打开</span>
+        </span>
+        <span class="planet-caption">
+          <span class="planet-title">协作路径</span>
+          <span class="planet-metric mono" id="metric-topology">4 代理链路</span>
+        </span>
+      </button>
+
+      <button class="solar-planet planet-green" id="planet-trends" type="button" data-body-id="trends" data-orbit-index="2" aria-label="用量趋势模块 · 点击打开独立弹窗">
+        <span class="planet-orb-wrap">
+          <span class="planet-halo" aria-hidden="true"></span>
+          <span class="planet-orb" aria-hidden="true">
+            <svg class="planet-glyph" viewBox="0 0 16 16"><path d="M3 12.5V8.5M6.3 12.5V6M9.7 12.5V7.2M13 12.5V3.8M2.5 5.2 6.3 3.4 9.7 5 13.5 2.5"/></svg>
+          </span>
+          <span class="celestial-state-pill hidden" id="state-pill-trends">已打开</span>
+        </span>
+        <span class="planet-caption">
+          <span class="planet-title">用量趋势</span>
+          <span class="planet-metric mono" id="metric-trends">令牌图表</span>
+        </span>
+      </button>
+
+      <button class="solar-planet planet-violet has-ring" id="planet-timeline" type="button" data-body-id="timeline" data-orbit-index="3" aria-label="协作时间线模块 · 点击打开独立弹窗">
+        <span class="planet-orb-wrap">
+          <span class="planet-halo" aria-hidden="true"></span>
+          <span class="planet-saturn-ring" aria-hidden="true"></span>
+          <span class="planet-orb" aria-hidden="true">
+            <svg class="planet-glyph" viewBox="0 0 16 16"><path d="M4.5 3.5v9M7.2 4.5h5.3M7.2 8h4.2M7.2 11.5h5.3"/><circle cx="4.5" cy="4.5" r="1.1"/><circle cx="4.5" cy="8" r="1.1"/><circle cx="4.5" cy="11.5" r="1.1"/></svg>
+          </span>
+          <span class="celestial-state-pill hidden" id="state-pill-timeline">已打开</span>
+        </span>
+        <span class="planet-caption">
+          <span class="planet-title">协作时间线</span>
+          <span class="planet-metric mono" id="metric-timeline">0 条事件</span>
+        </span>
+      </button>
+
+      <button class="solar-planet planet-amber" id="planet-directives" type="button" data-body-id="directives" data-orbit-index="4" aria-label="人工干预指令队列模块 · 点击打开独立弹窗">
+        <span class="planet-orb-wrap">
+          <span class="planet-halo" aria-hidden="true"></span>
+          <span class="planet-orb" aria-hidden="true">
+            <svg class="planet-glyph" viewBox="0 0 16 16"><path d="M2.8 4h10.4M2.8 8h7.2M2.8 12h5.2M11 9.8 13.5 12 11 14.2"/></svg>
+          </span>
+          <span class="celestial-state-pill hidden" id="state-pill-directives">已打开</span>
+        </span>
+        <span class="planet-caption">
+          <span class="planet-title">指令队列</span>
+          <span class="planet-metric mono" id="metric-directives">0 待处理</span>
+        </span>
+      </button>
+
+      <button class="solar-planet planet-silver" id="planet-settings" type="button" data-body-id="settings" data-orbit-index="5" aria-label="运行设置与预算模块 · 点击打开独立弹窗">
+        <span class="planet-orb-wrap">
+          <span class="planet-halo" aria-hidden="true"></span>
+          <span class="planet-orb" aria-hidden="true">
+            <svg class="planet-glyph" viewBox="0 0 16 16"><circle cx="8" cy="8" r="2.3"/><path d="M8 2.2v1.6M8 12.2v1.6M2.2 8h1.6M12.2 8h1.6M3.9 3.9l1.1 1.1M11 11l1.1 1.1M12.1 3.9 11 5M5 11l-1.1 1.1"/></svg>
+          </span>
+          <span class="celestial-state-pill hidden" id="state-pill-settings">已打开</span>
+        </span>
+        <span class="planet-caption">
+          <span class="planet-title">运行设置</span>
+          <span class="planet-metric mono" id="metric-settings">模型 · 预算</span>
+        </span>
+      </button>
+    </div>
+
+    <!-- Layer 3: Independent Draggable / Resizable Multi-Window OS Layer -->
+    <div id="window-layer" class="window-layer" aria-label="独立功能模块弹窗层">
+
+      <!-- Window 0: Central Command Core (总控中心 · 门禁与受管进程) -->
+      <section class="os-window win-tone-amber hidden" id="win-command" data-win-id="command" role="dialog" aria-labelledby="win-title-command">
+        <header class="win-titlebar" data-drag-handle="command">
+          <div class="win-title-left">
+            <i class="agent-dot amber-dot" aria-hidden="true"></i>
+            <h2 class="win-title" id="win-title-command">总控中心 · 门禁与系统总览</h2>
+            <span class="control-status win-title-pill" id="gate-status"><i></i><b id="gate-status-label">运行中</b></span>
+          </div>
+          <div class="win-controls">
+            <button class="win-btn win-btn-min" type="button" data-win-action="minimize" data-win-target="command" aria-label="最小化总控中心" title="最小化">−</button>
+            <button class="win-btn win-btn-max" type="button" data-win-action="maximize" data-win-target="command" aria-label="最大化或还原总控中心" title="最大化 / 还原">□</button>
+            <button class="win-btn win-btn-close" type="button" data-win-action="close" data-win-target="command" aria-label="关闭总控中心" title="关闭 (Esc)">×</button>
+          </div>
+        </header>
+        <div class="win-body">
+          <div class="command-grid">
+            <section class="sub-card">
+              <div class="sub-card-head">
+                <h3>安全门禁控制</h3>
+                <span class="sub-card-note">仅阻断新桥接调用</span>
+              </div>
+              <div class="gate-inline-form">
+                <label class="visually-hidden" for="gate-reason">暂停原因（可选）</label>
+                <input id="gate-reason" class="text-input" type="text" maxlength="300" placeholder="暂停原因（可选，仅阻断新桥接调用）">
+                <button class="button button-danger" id="gate-toggle-button" type="button">暂停门禁</button>
+              </div>
+            </section>
+
+            <section class="sub-card">
+              <div class="managed-strip" id="managed-strip">
+                <div class="managed-row">
+                  <span class="managed-label"><i class="agent-dot green-dot" id="managed-dot"></i>受管 Codex 进程</span>
+                  <span class="managed-badge" id="managed-state">未运行</span>
+                </div>
+                <div class="managed-active-box hidden" id="managed-active-box">
+                  <div class="managed-details mono" id="managed-details"></div>
+                  <button class="button button-outline button-full" id="stop-button" type="button" disabled>停止受管进程</button>
+                  <div class="stop-confirm hidden" id="stop-confirm">
+                    <p>核验 PID、启动时间与进程身份后终止该受管调用？</p>
+                    <div class="confirm-actions">
+                      <button class="button button-danger" id="confirm-stop" type="button">确认停止</button>
+                      <button class="button button-subtle" id="cancel-stop" type="button">取消</button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </section>
+
+            <section class="sub-card">
+              <div class="sub-card-head">
+                <h3>星系模块矩阵</h3>
+                <span class="sub-card-note">点击可独立开启或置顶对应窗口</span>
+              </div>
+              <div class="module-matrix" id="command-module-matrix">
+                <button class="matrix-tile" type="button" data-open-win="models">
+                  <span class="matrix-head"><i class="agent-dot sky-dot"></i><b>模型额度</b></span>
+                  <span class="matrix-state" id="matrix-state-models">未打开</span>
+                </button>
+                <button class="matrix-tile" type="button" data-open-win="topology">
+                  <span class="matrix-head"><i class="agent-dot blue-dot"></i><b>协作路径</b></span>
+                  <span class="matrix-state" id="matrix-state-topology">未打开</span>
+                </button>
+                <button class="matrix-tile" type="button" data-open-win="trends">
+                  <span class="matrix-head"><i class="agent-dot green-dot"></i><b>用量趋势</b></span>
+                  <span class="matrix-state" id="matrix-state-trends">未打开</span>
+                </button>
+                <button class="matrix-tile" type="button" data-open-win="timeline">
+                  <span class="matrix-head"><i class="agent-dot violet-dot"></i><b>协作时间线</b></span>
+                  <span class="matrix-state" id="matrix-state-timeline">未打开</span>
+                </button>
+                <button class="matrix-tile" type="button" data-open-win="directives">
+                  <span class="matrix-head"><i class="agent-dot amber-dot"></i><b>指令队列</b></span>
+                  <span class="matrix-state" id="matrix-state-directives">未打开</span>
+                </button>
+                <button class="matrix-tile" type="button" data-open-win="settings">
+                  <span class="matrix-head"><i class="agent-dot silver-dot"></i><b>运行设置</b></span>
+                  <span class="matrix-state" id="matrix-state-settings">未打开</span>
+                </button>
+              </div>
+            </section>
+          </div>
+        </div>
+        <div class="win-resize-e" data-resize-handle="e" data-win-target="command" aria-hidden="true"></div>
+        <div class="win-resize-s" data-resize-handle="s" data-win-target="command" aria-hidden="true"></div>
+        <div class="win-resize-se" data-resize-handle="se" data-win-target="command" aria-hidden="true"></div>
+      </section>
+
+      <!-- Window 1: Planet Models (模型额度与上下文) -->
+      <section class="os-window win-tone-sky hidden" id="win-models" data-win-id="models" role="dialog" aria-labelledby="win-title-models">
+        <header class="win-titlebar" data-drag-handle="models">
+          <div class="win-title-left">
+            <i class="agent-dot sky-dot" aria-hidden="true"></i>
+            <h2 class="win-title" id="win-title-models">模型额度与上下文</h2>
+          </div>
+          <div class="win-controls">
+            <button class="win-btn win-btn-min" type="button" data-win-action="minimize" data-win-target="models" aria-label="最小化模型额度窗口" title="最小化">−</button>
+            <button class="win-btn win-btn-max" type="button" data-win-action="maximize" data-win-target="models" aria-label="最大化或还原模型额度窗口" title="最大化 / 还原">□</button>
+            <button class="win-btn win-btn-close" type="button" data-win-action="close" data-win-target="models" aria-label="关闭模型额度窗口" title="关闭 (Esc)">×</button>
+          </div>
+        </header>
+        <div class="win-body">
+          <section class="model-deck" id="model-deck" aria-label="模型额度与上下文">
+            <div class="deck-bar">
+              <div class="deck-tabs" role="tablist" aria-label="选择模型视图">
+                <button class="deck-tab active" data-model-tab="all" type="button" role="tab" aria-selected="true" aria-controls="deck-body">
+                  <span class="deck-tab-name">全部</span><span class="deck-glance" id="deck-glance-all">模型总览</span>
+                </button>
+                <button class="deck-tab" data-model-tab="gemini" type="button" role="tab" aria-selected="false" aria-controls="deck-body">
+                  <span class="deck-tab-name"><i class="agent-dot sky-dot"></i>Gemini</span><span class="deck-glance" id="deck-glance-gemini">上下文 —</span>
+                </button>
+                <button class="deck-tab" data-model-tab="codex" type="button" role="tab" aria-selected="false" aria-controls="deck-body">
+                  <span class="deck-tab-name"><i class="agent-dot green-dot"></i>Codex</span><span class="deck-glance" id="deck-glance-codex">上下文 · 额度 —</span>
+                </button>
+                <button class="deck-tab" data-model-tab="deepseek" type="button" role="tab" aria-selected="false" aria-controls="deck-body">
+                  <span class="deck-tab-name"><i class="agent-dot violet-dot"></i>DeepSeek</span><span class="deck-glance" id="deck-glance-deepseek">余额 · 上下文 —</span>
+                </button>
+              </div>
+              <div class="deck-actions">
+                <button class="button button-subtle deck-refresh hidden" id="refresh-deepseek-balance" type="button">刷新余额</button>
+              </div>
+            </div>
+
+            <div class="deck-body" id="deck-body">
+              <div class="deck-view" id="deck-view-all">
+                <div class="deck-summary-grid">
+                  <button class="deck-summary-card deck-gemini" data-model-card="gemini" type="button">
+                    <span class="deck-card-head">
+                      <span class="deck-card-brand"><i class="agent-dot sky-dot"></i> Gemini</span>
+                      <span class="deck-window-tag mono" id="all-gemini-window">窗口 —</span>
+                    </span>
+                    <span class="deck-card-metrics">
+                      <span class="deck-metric-block">
+                        <small class="deck-metric-label">上下文占用</small>
+                        <b class="deck-hero-num mono" id="all-gemini-context">—</b>
+                      </span>
+                      <span class="deck-metric-block deck-metric-end">
+                        <small class="deck-metric-label">配额来源</small>
+                        <span class="deck-metric-note" id="all-gemini-quota">服务方管理</span>
+                      </span>
+                    </span>
+                    <span class="meter-track-wrap">
+                      <progress id="meter-all-gemini" class="kpi-meter meter-sky" max="100" value="0" aria-label="Gemini 上下文占用"></progress>
+                    </span>
+                  </button>
+
+                  <button class="deck-summary-card deck-codex" data-model-card="codex" type="button">
+                    <span class="deck-card-head">
+                      <span class="deck-card-brand"><i class="agent-dot green-dot"></i> Codex</span>
+                      <span class="deck-window-tag mono" id="all-codex-window">窗口 —</span>
+                    </span>
+                    <span class="deck-card-metrics">
+                      <span class="deck-metric-block">
+                        <small class="deck-metric-label">上下文占用</small>
+                        <b class="deck-hero-num mono" id="all-codex-context">—</b>
+                      </span>
+                      <span class="deck-metric-block deck-metric-end">
+                        <small class="deck-metric-label">周期额度</small>
+                        <b class="deck-hero-num deck-hero-sub mono" id="all-codex-quota">—</b>
+                      </span>
+                    </span>
+                    <span class="meter-track-wrap">
+                      <progress id="meter-all-codex" class="kpi-meter meter-green" max="100" value="0" aria-label="Codex 上下文占用"></progress>
+                    </span>
+                  </button>
+
+                  <button class="deck-summary-card deck-deepseek" data-model-card="deepseek" type="button">
+                    <span class="deck-card-head">
+                      <span class="deck-card-brand"><i class="agent-dot violet-dot"></i> DeepSeek</span>
+                      <span class="deck-window-tag mono" id="all-deepseek-window">128k 窗口</span>
+                    </span>
+                    <span class="deck-card-metrics">
+                      <span class="deck-metric-block">
+                        <small class="deck-metric-label">账户余额</small>
+                        <b class="deck-hero-num mono" id="all-deepseek-balance">—</b>
+                      </span>
+                      <span class="deck-metric-block deck-metric-end">
+                        <small class="deck-metric-label">上下文占用</small>
+                        <b class="deck-hero-num deck-hero-sub mono" id="all-deepseek-context">—</b>
+                      </span>
+                    </span>
+                    <span class="meter-track-wrap">
+                      <progress id="meter-all-deepseek" class="kpi-meter meter-violet" max="100" value="0" aria-label="DeepSeek 上下文占用"></progress>
+                    </span>
+                  </button>
+                </div>
+              </div>
+
+              <div class="deck-view hidden" id="deck-view-focus">
+                <div class="deck-focus-heading">
+                  <div class="deck-focus-title">
+                    <i class="agent-dot sky-dot" id="focus-model-dot" aria-hidden="true"></i>
+                    <h3 id="focus-model-heading">Gemini</h3>
+                  </div>
+                  <span class="deck-focus-tag mono" id="focus-model-tag">本地遥测</span>
+                </div>
+                <div class="deck-focus-grid">
+                  <article class="deck-detail-card">
+                    <div class="deck-detail-head"><span>上下文窗口</span><span class="deck-detail-kicker" id="focus-context-source">本地采样</span></div>
+                    <strong class="deck-detail-value" id="focus-context-value">—</strong>
+                    <div class="meter-track-wrap">
+                      <progress id="meter-focus-context" class="kpi-meter meter-sky" max="100" value="0" aria-label="所选模型上下文窗口占用"></progress>
+                    </div>
+                    <p class="deck-detail-note" id="focus-context-note">等待上下文采样</p>
+                    <span class="deck-detail-foot mono" id="focus-context-window">窗口 —</span>
+                  </article>
+                  <article class="deck-detail-card">
+                    <div class="deck-detail-head"><span>额度 / 余额</span><span class="deck-detail-kicker" id="focus-quota-state">—</span></div>
+                    <strong class="deck-detail-value" id="focus-quota-value">—</strong>
+                    <div class="meter-track-wrap" id="meter-focus-quota-wrap">
+                      <progress id="meter-focus-quota" class="kpi-meter meter-green hidden" max="100" value="0" aria-label="所选模型主额度使用率"></progress>
+                    </div>
+                    <div class="deck-balance-breakdown" id="focus-quota-breakdown"></div>
+                    <p class="deck-detail-note" id="focus-quota-note">—</p>
+                    <button class="button button-subtle deck-card-refresh hidden" id="refresh-focus-balance" type="button">刷新余额</button>
+                  </article>
+                  <article class="deck-detail-card">
+                    <div class="deck-detail-head"><span>本次用量</span><span class="deck-detail-kicker mono" id="focus-usage-turns">—</span></div>
+                    <strong class="deck-detail-value" id="focus-usage-hero">—</strong>
+                    <div class="deck-usage-list">
+                      <span>输入 <b id="focus-usage-input">—</b></span>
+                      <span>缓存命中 <b id="focus-usage-cache">—</b></span>
+                      <span>输出 <b id="focus-usage-output">—</b></span>
+                      <span>推理 <b id="focus-usage-reasoning">—</b></span>
+                    </div>
+                    <p class="deck-detail-note" id="focus-usage-note">基于本地采样记录</p>
+                  </article>
+                </div>
+              </div>
+            </div>
+          </section>
+        </div>
+        <div class="win-resize-e" data-resize-handle="e" data-win-target="models" aria-hidden="true"></div>
+        <div class="win-resize-s" data-resize-handle="s" data-win-target="models" aria-hidden="true"></div>
+        <div class="win-resize-se" data-resize-handle="se" data-win-target="models" aria-hidden="true"></div>
+      </section>
+
+      <!-- Window 2: Planet Topology (协作路径与代理分布) -->
+      <section class="os-window win-tone-blue hidden" id="win-topology" data-win-id="topology" role="dialog" aria-labelledby="win-title-topology">
+        <header class="win-titlebar" data-drag-handle="topology">
+          <div class="win-title-left">
+            <i class="agent-dot blue-dot" aria-hidden="true"></i>
+            <h2 class="win-title" id="win-title-topology">协作路径与代理分布</h2>
+          </div>
+          <div class="win-controls">
+            <button class="win-btn win-btn-min" type="button" data-win-action="minimize" data-win-target="topology" aria-label="最小化协作路径窗口" title="最小化">−</button>
+            <button class="win-btn win-btn-max" type="button" data-win-action="maximize" data-win-target="topology" aria-label="最大化或还原协作路径窗口" title="最大化 / 还原">□</button>
+            <button class="win-btn win-btn-close" type="button" data-win-action="close" data-win-target="topology" aria-label="关闭协作路径窗口" title="关闭 (Esc)">×</button>
+          </div>
+        </header>
+        <div class="win-body">
+          <section class="pipeline-panel" aria-label="协作路径与代理筛选">
+            <div class="pipeline-flow">
+              <button class="pipe-node pipe-gate" id="pipe-gate" type="button" title="点击打开总控中心定位门禁">
+                <i class="agent-dot green-dot" id="pipe-gate-dot"></i>
+                <span>门禁</span>
+                <b id="pipe-gate-text">运行中</b>
+              </button>
+              <span class="pipe-connector" aria-hidden="true"></span>
+              <button class="pipe-node" data-agent-filter="gemini" type="button" title="点击筛选 Gemini 事件并定位时间线">
+                <i class="agent-dot sky-dot"></i>
+                <span>Gemini</span>
+                <b class="mono" id="flow-gemini-count">0</b>
+              </button>
+              <span class="pipe-connector" aria-hidden="true"></span>
+              <button class="pipe-node" data-agent-filter="pal" type="button" title="点击筛选 PAL MCP 事件并定位时间线">
+                <i class="agent-dot blue-dot"></i>
+                <span>PAL MCP</span>
+                <b class="mono" id="flow-pal-count">0</b>
+              </button>
+              <span class="pipe-connector" aria-hidden="true"></span>
+              <button class="pipe-node" data-agent-filter="codex" type="button" title="点击筛选 Codex 事件并定位时间线">
+                <i class="agent-dot green-dot"></i>
+                <span>Codex</span>
+                <b class="mono" id="flow-codex-count">0</b>
+              </button>
+              <span class="pipe-divider" aria-hidden="true"></span>
+              <button class="pipe-node pipe-sidecar" data-agent-filter="deepseek" type="button" title="点击筛选旁路 DeepSeek 事件并定位时间线">
+                <i class="agent-dot violet-dot"></i>
+                <span class="pipe-role">旁路</span>
+                <span>DeepSeek</span>
+                <b class="mono" id="flow-deep-count">0</b>
+              </button>
+            </div>
+            <p class="pipeline-meta" id="topology-caption">等待本地会话事件</p>
+
+            <div class="topology-cards">
+              <article class="topo-card">
+                <div class="topo-card-head"><i class="agent-dot sky-dot"></i><strong>Gemini · 协调架构</strong></div>
+                <p class="topo-card-desc">负责任务规划、多模型编排、变更审查与用户交互闭环。</p>
+                <div class="topo-card-foot">
+                  <span class="mono" id="topo-gemini-stat">0 事件</span>
+                  <button class="text-button" type="button" data-agent-jump="gemini">查看事件 →</button>
+                </div>
+              </article>
+              <article class="topo-card">
+                <div class="topo-card-head"><i class="agent-dot blue-dot"></i><strong>PAL MCP · 路由桥接</strong></div>
+                <p class="topo-card-desc">本地 MCP 协议转发层，衔接受控 Codex CLI 与第三方模型接口。</p>
+                <div class="topo-card-foot">
+                  <span class="mono" id="topo-pal-stat">0 事件</span>
+                  <button class="text-button" type="button" data-agent-jump="pal">查看事件 →</button>
+                </div>
+              </article>
+              <article class="topo-card">
+                <div class="topo-card-head"><i class="agent-dot green-dot"></i><strong>Codex · 代码执行</strong></div>
+                <p class="topo-card-desc">沙盒化代码编写、漏洞排查、单元测试与 rollout 遥测采集。</p>
+                <div class="topo-card-foot">
+                  <span class="mono" id="topo-codex-stat">0 事件</span>
+                  <button class="text-button" type="button" data-agent-jump="codex">查看事件 →</button>
+                </div>
+              </article>
+              <article class="topo-card">
+                <div class="topo-card-head"><i class="agent-dot violet-dot"></i><strong>DeepSeek · 旁路推理</strong></div>
+                <p class="topo-card-desc">经由 OpenAI 兼容接口调用，采集官方余额与本地 provider usage。</p>
+                <div class="topo-card-foot">
+                  <span class="mono" id="topo-deepseek-stat">0 事件</span>
+                  <button class="text-button" type="button" data-agent-jump="deepseek">查看事件 →</button>
+                </div>
+              </article>
+            </div>
+          </section>
+        </div>
+        <div class="win-resize-e" data-resize-handle="e" data-win-target="topology" aria-hidden="true"></div>
+        <div class="win-resize-s" data-resize-handle="s" data-win-target="topology" aria-hidden="true"></div>
+        <div class="win-resize-se" data-resize-handle="se" data-win-target="topology" aria-hidden="true"></div>
+      </section>
+
+      <!-- Window 3: Planet Trends (用量趋势) -->
+      <section class="os-window win-tone-green hidden" id="win-trends" data-win-id="trends" role="dialog" aria-labelledby="win-title-trends">
+        <header class="win-titlebar" data-drag-handle="trends">
+          <div class="win-title-left">
+            <i class="agent-dot green-dot" aria-hidden="true"></i>
+            <h2 class="win-title" id="win-title-trends">用量趋势</h2>
+          </div>
+          <div class="win-controls">
+            <button class="win-btn win-btn-min" type="button" data-win-action="minimize" data-win-target="trends" aria-label="最小化用量趋势窗口" title="最小化">−</button>
+            <button class="win-btn win-btn-max" type="button" data-win-action="maximize" data-win-target="trends" aria-label="最大化或还原用量趋势窗口" title="最大化 / 还原">□</button>
+            <button class="win-btn win-btn-close" type="button" data-win-action="close" data-win-target="trends" aria-label="关闭用量趋势窗口" title="关闭 (Esc)">×</button>
+          </div>
+        </header>
+        <div class="win-body win-body-flex" id="analytics-panel">
+          <div class="section-heading">
+            <div class="heading-left">
+              <div class="chart-key" aria-label="图例">
+                <span><i class="key-box key-input"></i>未缓存输入</span>
+                <span><i class="key-box key-cache"></i>缓存读取</span>
+                <span><i class="key-box key-output"></i>输出</span>
+                <span><i class="key-box key-reasoning"></i>推理</span>
+                <span><i class="key-line"></i>累计</span>
+              </div>
+            </div>
+            <div class="heading-right">
+              <div class="segmented" role="group" aria-label="令牌图表范围">
+                <button class="segment active" data-series="all" type="button">合计</button>
+                <button class="segment" data-series="gemini" type="button">Gemini</button>
+                <button class="segment" data-series="codex" type="button">Codex</button>
+                <button class="segment" data-series="deepseek" type="button">DeepSeek</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="analytics-body" id="analytics-body">
+            <div class="token-chart-wrap" id="token-chart-wrap">
+              <canvas id="token-chart" aria-label="令牌使用堆叠柱与累计折线图"></canvas>
+              <div class="chart-tooltip hidden" id="chart-tooltip" role="status"></div>
+              <div class="chart-empty hidden" id="chart-empty">暂无可绘制的用量点</div>
+            </div>
+            <p class="honesty-note">Gemini 上下文按最新轮估算；Codex 额度来自本地 rollout 采样；DeepSeek 余额取自官方账户接口，上下文来自本地 provider usage 记录。</p>
+          </div>
+        </div>
+        <div class="win-resize-e" data-resize-handle="e" data-win-target="trends" aria-hidden="true"></div>
+        <div class="win-resize-s" data-resize-handle="s" data-win-target="trends" aria-hidden="true"></div>
+        <div class="win-resize-se" data-resize-handle="se" data-win-target="trends" aria-hidden="true"></div>
+      </section>
+
+      <!-- Window 4: Planet Timeline (协作时间线) -->
+      <section class="os-window win-tone-violet hidden" id="win-timeline" data-win-id="timeline" role="dialog" aria-labelledby="win-title-timeline">
+        <header class="win-titlebar" data-drag-handle="timeline">
+          <div class="win-title-left">
+            <i class="agent-dot violet-dot" aria-hidden="true"></i>
+            <h2 class="win-title" id="win-title-timeline">协作时间线</h2>
+            <span class="count-pill" id="event-count">0</span>
+          </div>
+          <div class="win-controls">
+            <button class="win-btn win-btn-min" type="button" data-win-action="minimize" data-win-target="timeline" aria-label="最小化协作时间线窗口" title="最小化">−</button>
+            <button class="win-btn win-btn-max" type="button" data-win-action="maximize" data-win-target="timeline" aria-label="最大化或还原协作时间线窗口" title="最大化 / 还原">□</button>
+            <button class="win-btn win-btn-close" type="button" data-win-action="close" data-win-target="timeline" aria-label="关闭协作时间线窗口" title="关闭 (Esc)">×</button>
+          </div>
+        </header>
+        <div class="win-body win-body-timeline">
+          <div class="section-heading timeline-heading">
+            <div class="heading-left">
+              <button class="active-filter-pill hidden" id="agent-filter-pill" type="button" title="点击清除代理筛选"></button>
+              <span class="timeline-subtitle">点击任意事件打开独立详情弹窗</span>
+            </div>
+            <div class="timeline-tools">
+              <button class="warning-pill hidden" id="warning-button" type="button">解析告警 <b id="warning-count">0</b></button>
+              <button class="ghost-btn" id="sort-button" type="button">最新优先 ↓</button>
+            </div>
+          </div>
+
+          <div class="timeline-controls">
+            <div class="filter-list" id="filter-list" role="group" aria-label="按事件类别筛选">
+              <button class="filter-chip active" data-filter="all" type="button">全部</button>
+              <button class="filter-chip" data-filter="user" type="button">用户</button>
+              <button class="filter-chip" data-filter="model" type="button">模型</button>
+              <button class="filter-chip" data-filter="tool" type="button">工具</button>
+              <button class="filter-chip" data-filter="codex" type="button">Codex</button>
+              <button class="filter-chip" data-filter="deepseek" type="button">DeepSeek</button>
+              <button class="filter-chip" data-filter="pal" type="button">PAL</button>
+              <button class="filter-chip" data-filter="intervention" type="button">指令</button>
+            </div>
+            <label class="search-box">
+              <span class="search-icon" aria-hidden="true">⌕</span>
+              <input id="timeline-search" type="search" placeholder="搜索事件…" autocomplete="off">
+              <kbd>/</kbd>
+            </label>
+          </div>
+
+          <div class="timeline-list" id="timeline-list"></div>
+
+          <div class="timeline-footer">
+            <div class="timeline-meta">
+              <span id="timeline-summary">等待事件</span>
+              <button class="text-button" id="clear-search" type="button">重置筛选</button>
+            </div>
+            <nav class="timeline-pager" aria-label="时间线分页">
+              <select id="page-size" class="compact-select" aria-label="每页显示条数" title="每页显示条数">
+                <option value="20">20 / 页</option>
+                <option value="30" selected>30 / 页</option>
+                <option value="50">50 / 页</option>
+                <option value="100">100 / 页</option>
+              </select>
+              <div class="pager-controls">
+                <button class="pager-btn" id="page-first" type="button" aria-label="首页" title="首页">«</button>
+                <button class="pager-btn" id="page-prev" type="button" aria-label="上一页" title="上一页">‹</button>
+                <label class="pager-jump">
+                  <span>第</span>
+                  <input id="page-jump" class="pager-input mono" type="number" min="1" max="1" value="1" aria-label="跳转到指定页">
+                  <span>/ <b id="page-total" class="mono">1</b> 页</span>
+                </label>
+                <button class="pager-btn" id="page-next" type="button" aria-label="下一页" title="下一页">›</button>
+                <button class="pager-btn" id="page-last" type="button" aria-label="末页" title="末页">»</button>
+              </div>
+            </nav>
+          </div>
+        </div>
+        <div class="win-resize-e" data-resize-handle="e" data-win-target="timeline" aria-hidden="true"></div>
+        <div class="win-resize-s" data-resize-handle="s" data-win-target="timeline" aria-hidden="true"></div>
+        <div class="win-resize-se" data-resize-handle="se" data-win-target="timeline" aria-hidden="true"></div>
+      </section>
+
+      <!-- Window 5: Planet Directives (人工干预指令队列) -->
+      <section class="os-window win-tone-amber hidden" id="win-directives" data-win-id="directives" role="dialog" aria-labelledby="win-title-directives">
+        <header class="win-titlebar" data-drag-handle="directives">
+          <div class="win-title-left">
+            <i class="agent-dot amber-dot" aria-hidden="true"></i>
+            <h2 class="win-title" id="win-title-directives">人工干预 · 指令队列</h2>
+            <span class="count-pill small" id="pending-count">0</span>
+          </div>
+          <div class="win-controls">
+            <button class="win-btn win-btn-min" type="button" data-win-action="minimize" data-win-target="directives" aria-label="最小化指令队列窗口" title="最小化">−</button>
+            <button class="win-btn win-btn-max" type="button" data-win-action="maximize" data-win-target="directives" aria-label="最大化或还原指令队列窗口" title="最大化 / 还原">□</button>
+            <button class="win-btn win-btn-close" type="button" data-win-action="close" data-win-target="directives" aria-label="关闭指令队列窗口" title="关闭 (Esc)">×</button>
+          </div>
+        </header>
+        <div class="win-body">
+          <div class="directive-composer">
+            <label class="visually-hidden" for="directive-message">指令内容</label>
+            <textarea id="directive-message" rows="3" maxlength="2000" placeholder="输入约束、目标调整或审查意见（Ctrl+Enter 下发）"></textarea>
+            <div class="composer-selects">
+              <select id="directive-target" aria-label="目标代理" title="目标代理">
+                <option value="all">全部代理</option>
+                <option value="gemini">Gemini</option>
+                <option value="codex">Codex</option>
+                <option value="deepseek">DeepSeek</option>
+              </select>
+              <select id="directive-priority" aria-label="优先级" title="优先级">
+                <option value="normal">常规</option>
+                <option value="urgent">紧急</option>
+                <option value="blocker">阻断</option>
+              </select>
+              <select id="directive-action" aria-label="动作类型" title="动作类型">
+                <option value="note">备注</option>
+                <option value="redirect">调整方向</option>
+                <option value="approve">批准</option>
+                <option value="reject">拒绝</option>
+              </select>
+            </div>
+            <div class="composer-foot">
+              <span class="char-count mono" id="char-count">0 / 2,000</span>
+              <button class="button button-primary" id="send-directive" type="button">加入队列 ↗</button>
+            </div>
+          </div>
+
+          <div class="queue-section">
+            <div class="queue-header">
+              <span class="sub-label">历史与待处理</span>
+              <select id="queue-filter" class="compact-select" aria-label="队列状态筛选">
+                <option value="open">待处理</option>
+                <option value="all">全部状态</option>
+                <option value="pending">待确认</option>
+                <option value="acknowledged">已确认</option>
+                <option value="applied">已应用</option>
+                <option value="dismissed">已忽略</option>
+              </select>
+            </div>
+            <div id="queue-list" class="queue-list"></div>
+          </div>
+        </div>
+        <div class="win-resize-e" data-resize-handle="e" data-win-target="directives" aria-hidden="true"></div>
+        <div class="win-resize-s" data-resize-handle="s" data-win-target="directives" aria-hidden="true"></div>
+        <div class="win-resize-se" data-resize-handle="se" data-win-target="directives" aria-hidden="true"></div>
+      </section>
+
+      <!-- Window 6: Planet Settings (运行设置与预算) -->
+      <section class="os-window win-tone-silver hidden" id="win-settings" data-win-id="settings" role="dialog" aria-labelledby="win-title-settings">
+        <header class="win-titlebar" data-drag-handle="settings">
+          <div class="win-title-left">
+            <i class="agent-dot silver-dot" aria-hidden="true"></i>
+            <h2 class="win-title" id="win-title-settings">运行设置与预算</h2>
+          </div>
+          <div class="win-controls">
+            <button class="win-btn win-btn-min" type="button" data-win-action="minimize" data-win-target="settings" aria-label="最小化运行设置窗口" title="最小化">−</button>
+            <button class="win-btn win-btn-max" type="button" data-win-action="maximize" data-win-target="settings" aria-label="最大化或还原运行设置窗口" title="最大化 / 还原">□</button>
+            <button class="win-btn win-btn-close" type="button" data-win-action="close" data-win-target="settings" aria-label="关闭运行设置窗口" title="关闭 (Esc)">×</button>
+          </div>
+        </header>
+        <div class="win-body">
+          <div class="settings-form">
+            <div class="field-grid-2">
+              <label class="select-field">
+                <span>Codex 模型</span>
+                <select id="config-model">
+                  <option value="gpt-6-luna">gpt-6-luna</option>
+                  <option value="gpt-5.6-luna">gpt-5.6-luna</option>
+                  <option value="gpt-5.6-terra">gpt-5.6-terra</option>
+                  <option value="gpt-reserve">gpt-reserve</option>
+                </select>
+              </label>
+              <label class="select-field">
+                <span>推理强度</span>
+                <select id="config-effort">
+                  <option value="low">low</option>
+                  <option value="medium">medium</option>
+                  <option value="high">high</option>
+                  <option value="xhigh">xhigh</option>
+                  <option value="max">max</option>
+                </select>
+              </label>
+            </div>
+
+            <label class="select-field">
+              <span>沙盒权限（只可维持或收紧）</span>
+              <select id="config-sandbox">
+                <option value="read-only">read-only</option>
+                <option value="workspace-write">workspace-write</option>
+              </select>
+            </label>
+
+            <div class="field-grid-2">
+              <label class="select-field">
+                <span>Gemini 窗口上限</span>
+                <input id="budget-context" class="number-input" type="number" min="1" max="50000000" step="1000">
+              </label>
+              <label class="select-field">
+                <span>Codex 调用预算</span>
+                <input id="budget-codex" class="number-input" type="number" min="1" max="10000" step="1">
+              </label>
+            </div>
+
+            <label class="select-field">
+              <span>DeepSeek 默认窗口上限（tokens）</span>
+              <input id="budget-deepseek" class="number-input" type="number" min="1" max="50000000" step="1000">
+            </label>
+
+            <div class="config-actions">
+              <button class="button button-primary" id="save-config" type="button">保存设置</button>
+              <button class="button button-subtle" id="export-json" type="button">导出 JSON</button>
+            </div>
+
+            <button class="button button-outline button-full hidden" id="shim-sync" type="button" disabled>同步 PAL shim（需显式启用）</button>
+
+            <p class="scope-note">
+              设置仅影响接入本地桥接器的后续调用，不修改全局配置；进行中的云端生成不会被门禁冻结。
+            </p>
+          </div>
+        </div>
+        <div class="win-resize-e" data-resize-handle="e" data-win-target="settings" aria-hidden="true"></div>
+        <div class="win-resize-s" data-resize-handle="s" data-win-target="settings" aria-hidden="true"></div>
+        <div class="win-resize-se" data-resize-handle="se" data-win-target="settings" aria-hidden="true"></div>
+      </section>
+
+      <!-- Window 7: Event Detail Floating Window (事件详情浮窗) -->
+      <section class="os-window win-tone-violet hidden" id="win-event-detail" data-win-id="event-detail" role="dialog" aria-labelledby="drawer-title">
+        <header class="win-titlebar" data-drag-handle="event-detail">
+          <div class="win-title-left">
+            <i class="agent-dot violet-dot" aria-hidden="true"></i>
+            <div class="win-title-stack">
+              <h2 class="win-title" id="drawer-title">事件详情</h2>
+              <span class="win-subtitle mono" id="drawer-subtitle"></span>
+            </div>
+          </div>
+          <div class="win-controls">
+            <button class="ghost-btn win-copy-btn" id="copy-drawer" type="button" title="复制脱敏后的事件详情">复制</button>
+            <button class="win-btn win-btn-min" type="button" data-win-action="minimize" data-win-target="event-detail" aria-label="最小化事件详情窗口" title="最小化">−</button>
+            <button class="win-btn win-btn-max" type="button" data-win-action="maximize" data-win-target="event-detail" aria-label="最大化或还原事件详情窗口" title="最大化 / 还原">□</button>
+            <button class="win-btn win-btn-close" type="button" data-win-action="close" data-win-target="event-detail" aria-label="关闭事件详情窗口" title="关闭 (Esc)">×</button>
+          </div>
+        </header>
+        <div id="drawer-content" class="win-body drawer-content"></div>
+        <div class="win-resize-e" data-resize-handle="e" data-win-target="event-detail" aria-hidden="true"></div>
+        <div class="win-resize-s" data-resize-handle="s" data-win-target="event-detail" aria-hidden="true"></div>
+        <div class="win-resize-se" data-resize-handle="se" data-win-target="event-detail" aria-hidden="true"></div>
+      </section>
+    </div>
+
+    <!-- Layer 4: Floating Window Dock & Orbital Hint Bar -->
+    <nav class="window-dock" id="window-dock" aria-label="已打开窗口与任务栏">
+      <div class="dock-hint" id="dock-hint">
+        <span>点击中心总控或任意公转行星打开独立窗口</span>
+        <span class="dock-sep" aria-hidden="true">·</span>
+        <span>悬停行星暂停该轨道</span>
+        <span class="dock-sep" aria-hidden="true">·</span>
+        <span>双击标题栏最大化</span>
+        <span class="dock-sep" aria-hidden="true">·</span>
+        <span>Esc 关闭置顶弹窗</span>
+      </div>
+      <div class="dock-items hidden" id="dock-items"></div>
+      <div class="dock-utilities hidden" id="dock-utilities">
+        <button class="dock-util-btn" id="dock-cascade" type="button" title="级联整齐排列全部可见窗口">级联</button>
+        <button class="dock-util-btn" id="dock-min-all" type="button" title="最小化全部打开的窗口">全部最小化</button>
+        <button class="dock-util-btn" id="dock-close-all" type="button" title="关闭全部打开的窗口">关闭全部</button>
+      </div>
+    </nav>
+  </main>
+
+  <div id="drop-overlay" class="drop-overlay hidden" aria-hidden="true">
+    <div class="drop-card">
+      <span>↓</span>
+      <b>释放日志文件开始解析</b>
+      <small>支持 JSONL · LOG · 单个文件不超过 20 MB</small>
+    </div>
+  </div>
+
+  <div id="toast-region" class="toast-region" aria-live="polite" aria-atomic="true"></div>
+</body>
+</html>

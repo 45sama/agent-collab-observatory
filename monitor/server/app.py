@@ -606,6 +606,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--no-browser", action="store_true")
     parser.add_argument("--open-browser", action="store_true")
+    parser.add_argument("--ui", choices=("classic", "solar"), default="classic", help="Default dashboard view to open (classic or solar)")
     parser.add_argument("--enable-shim-sync", action="store_true")
     parser.add_argument("--antigravity-root", type=Path, default=Path(os.environ.get("ACM_ANTIGRAVITY_ROOT", config.ANTIGRAVITY_ROOT)))
     parser.add_argument("--codex-root", type=Path, default=Path(os.environ.get("ACM_CODEX_ROOT", config.CODEX_ROOT)))
@@ -638,7 +639,8 @@ def main(argv: list[str] | None = None) -> int:
     except OSError as exc:
         print(f"Unable to start local monitor: {exc}", flush=True)
         return 2
-    url = f"http://127.0.0.1:{server.port_number}/#code={server.bootstrap_code}"
+    entry = "solar.html" if args.ui == "solar" else ""
+    url = f"http://127.0.0.1:{server.port_number}/{entry}#code={server.bootstrap_code}"
     print(f"ACM_READY {url}", flush=True)
     print(f"ACM_MANUAL_TOKEN {token}", flush=True)
     if args.open_browser and not args.no_browser:
