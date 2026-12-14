@@ -886,6 +886,7 @@
     const sunCore = $("sun-core");
     const sunGateDot = $("sun-gate-dot");
     if (sunCore) sunCore.classList.toggle("is-paused", paused);
+    if (wm && typeof wm.setGatePaused === "function") wm.setGatePaused(paused);
     if (sunGateDot) sunGateDot.className = "agent-dot " + (paused ? "rose-dot" : "green-dot");
     setText("sun-gate-text", paused ? "门禁已暂停" : "门禁运行中");
 

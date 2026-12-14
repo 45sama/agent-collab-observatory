@@ -679,62 +679,10 @@ article[tabindex]:focus-visible {
   font: 12.5px var(--mono);
 }
 
-/* Layer 1: Elliptical Orbit Tracks SVG */
-.orbit-svg {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  z-index: 2;
-  pointer-events: none;
-  overflow: visible;
-}
-
-.orbit-track {
-  fill: none;
-  stroke: var(--orbit-stroke);
-  stroke-width: 1;
-  transition: stroke 0.22s ease, stroke-width 0.22s ease, opacity 0.22s ease, filter 0.22s ease;
-}
-
-.orbit-track.orbit-dashed {
-  stroke-dasharray: 2 5;
-  opacity: 0.45;
-}
-
-.orbit-track.is-open {
-  stroke: var(--orbit-stroke-open);
-  stroke-width: 1.25;
-}
-
-.orbit-track.is-hovered {
-  stroke-width: 2;
-  opacity: 1;
-}
-
-.orbit-track.tone-sky.is-open { stroke: rgba(88, 180, 245, 0.34); }
-.orbit-track.tone-sky.is-hovered { stroke: var(--sky); filter: drop-shadow(0 0 6px rgba(88, 180, 245, 0.55)); }
-
-.orbit-track.tone-blue.is-open { stroke: rgba(104, 152, 248, 0.34); }
-.orbit-track.tone-blue.is-hovered { stroke: var(--blue); filter: drop-shadow(0 0 6px rgba(104, 152, 248, 0.55)); }
-
-.orbit-track.tone-green.is-open { stroke: rgba(62, 207, 142, 0.34); }
-.orbit-track.tone-green.is-hovered { stroke: var(--green); filter: drop-shadow(0 0 6px rgba(62, 207, 142, 0.55)); }
-
-.orbit-track.tone-violet.is-open { stroke: rgba(167, 139, 250, 0.34); }
-.orbit-track.tone-violet.is-hovered { stroke: var(--violet); filter: drop-shadow(0 0 6px rgba(167, 139, 250, 0.55)); }
-
-.orbit-track.tone-amber.is-open { stroke: rgba(245, 185, 66, 0.34); }
-.orbit-track.tone-amber.is-hovered { stroke: var(--amber); filter: drop-shadow(0 0 6px rgba(245, 185, 66, 0.55)); }
-
-.orbit-track.tone-silver.is-open { stroke: rgba(169, 184, 208, 0.34); }
-.orbit-track.tone-silver.is-hovered { stroke: var(--silver); filter: drop-shadow(0 0 6px rgba(169, 184, 208, 0.50)); }
-
 /* Layer 2: Celestial Layer (Sun + Orbiting Planets) */
 .celestial-layer {
   position: absolute;
   inset: 0;
-  z-index: 6;
   pointer-events: none;
 }
 
@@ -2145,3 +2093,289 @@ article[tabindex]:focus-visible {
     animation: none !important;
   }
 }
+
+
+/* ==========================================================================
+   SHARED 3D CELESTIAL SCENE
+   ========================================================================== */
+.solar-stage {
+  background: radial-gradient(ellipse at 50% 43%, #07142B 0%, #050C1F 43%, #02050E 76%, #010308 100%);
+}
+
+[data-theme="light"] .solar-stage {
+  background: radial-gradient(ellipse at 50% 43%, #F9FBFF 0%, #EFF4FC 52%, #E3EAF5 100%);
+}
+
+.nebula-a { background: radial-gradient(ellipse, rgba(42, 102, 226, 0.16) 0%, rgba(30, 56, 130, 0.06) 52%, transparent 76%); }
+.nebula-b { background: radial-gradient(ellipse, rgba(79, 84, 208, 0.12) 0%, rgba(72, 46, 146, 0.035) 54%, transparent 76%); }
+.nebula-core { background: radial-gradient(circle, rgba(30, 145, 226, 0.10) 0%, rgba(29, 84, 178, 0.035) 48%, transparent 74%); }
+[data-theme="light"] .nebula-a { background: radial-gradient(circle, rgba(59, 130, 246, 0.10) 0%, transparent 70%); }
+[data-theme="light"] .nebula-b { background: radial-gradient(circle, rgba(124, 58, 237, 0.07) 0%, transparent 70%); }
+[data-theme="light"] .nebula-core { background: radial-gradient(circle, rgba(14, 165, 233, 0.07) 0%, transparent 68%); }
+
+/* This wrapper intentionally has no z-index, transform, opacity, or isolation:
+   its positioned children participate directly in the stage stacking order. */
+.celestial-layer {
+  position: absolute;
+  inset: 0;
+  z-index: auto;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.cosmos-canvas {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+.cosmos-back { z-index: 2; }
+.cosmos-front { z-index: 14; }
+
+.solar-sun {
+  width: 134px;
+  height: 134px;
+  overflow: visible;
+  z-index: 12;
+  isolation: isolate;
+}
+
+.core-3d-canvas {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  z-index: 0;
+  display: block;
+  width: 260px;
+  height: 260px;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+  overflow: visible;
+}
+
+.sun-corona {
+  inset: -34px;
+  z-index: 0;
+  background: radial-gradient(circle, rgba(56, 189, 248, 0.12) 0%, rgba(14, 165, 233, 0.06) 48%, transparent 74%);
+}
+.solar-sun.is-paused .sun-corona {
+  background: radial-gradient(circle, rgba(244, 108, 124, 0.16) 0%, rgba(244, 108, 124, 0.06) 48%, transparent 74%);
+}
+.sun-ring-outer { z-index: 1; border-color: rgba(56, 189, 248, 0.32); }
+.sun-ring-inner { z-index: 1; border-color: rgba(56, 189, 248, 0.46); box-shadow: 0 0 24px rgba(14, 165, 233, 0.24); }
+.solar-sun.is-open .sun-ring-inner { border-color: #38BDF8; box-shadow: 0 0 34px rgba(14, 165, 233, 0.42), inset 0 0 12px rgba(56, 189, 248, 0.18); }
+.solar-sun.is-paused .sun-ring-inner { border-color: #F46C7C; box-shadow: 0 0 32px rgba(244, 108, 124, 0.36); }
+
+.sun-disc {
+  z-index: 2;
+  width: 134px;
+  height: 134px;
+  gap: 4px;
+  padding: 11px 8px;
+  background: radial-gradient(circle at 50% 55%, rgba(4, 16, 34, 0.36), rgba(3, 11, 24, 0.14) 70%, rgba(3, 11, 24, 0.04));
+  border: 1px solid rgba(125, 211, 252, 0.66);
+  box-shadow: inset 0 0 18px rgba(56, 189, 248, 0.12), 0 0 28px rgba(14, 165, 233, 0.14);
+}
+[data-theme="light"] .sun-disc {
+  background: radial-gradient(circle at 50% 55%, rgba(240, 249, 255, 0.70), rgba(224, 242, 254, 0.48) 70%, rgba(255, 255, 255, 0.20));
+  border-color: rgba(14, 116, 174, 0.62);
+  box-shadow: inset 0 0 18px rgba(14, 165, 233, 0.12), 0 7px 24px rgba(30, 64, 110, 0.12);
+}
+.solar-sun.is-paused .sun-disc { border-color: rgba(244, 108, 124, 0.84); }
+.sun-kicker { color: #7DD3FC; text-shadow: 0 1px 3px rgba(0, 0, 0, 0.92); }
+.solar-sun.is-paused .sun-kicker { color: #FDA4AF; }
+.sun-title { color: #F4FAFF; text-shadow: 0 1px 5px rgba(0, 0, 0, 0.96), 0 0 12px rgba(56, 189, 248, 0.42); }
+[data-theme="light"] .sun-title { color: #10243C; text-shadow: 0 1px 4px rgba(255, 255, 255, 0.98); }
+.sun-gate-pill { background: rgba(2, 9, 20, 0.72); border-color: rgba(125, 211, 252, 0.26); color: #E5F6FF; box-shadow: 0 1px 6px rgba(0, 0, 0, 0.42); }
+[data-theme="light"] .sun-gate-pill { background: rgba(255, 255, 255, 0.84); color: #18324D; }
+.sun-metrics { color: #D6E9F8; text-shadow: 0 1px 4px rgba(0, 0, 0, 0.9); }
+[data-theme="light"] .sun-metrics { color: #29435F; text-shadow: 0 1px 3px rgba(255, 255, 255, 0.95); }
+.solar-sun .celestial-state-pill {
+  top: auto;
+  right: auto;
+  bottom: -26px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 3;
+}
+
+.solar-planet {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: block;
+  width: 0;
+  height: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  overflow: visible;
+  transform-origin: 0 0;
+  will-change: transform;
+}
+.solar-planet.is-hovered { z-index: 26 !important; }
+.solar-planet:focus-visible { outline: none; }
+
+.planet-orb-anchor {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 0;
+  height: 0;
+  overflow: visible;
+  transform: translate(-50%, -50%);
+  transform-origin: center;
+  transition: transform 0.18s ease-out;
+}
+.planet-track-node {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 58px;
+  height: 21px;
+  border: 1px solid rgba(125, 211, 252, 0.44);
+  border-radius: 50%;
+  transform: translate(-50%, -50%) rotateX(64deg) rotate(-9deg);
+  box-shadow: 0 0 8px rgba(56, 189, 248, 0.38), inset 0 0 8px rgba(56, 189, 248, 0.14);
+  pointer-events: none;
+}
+.planet-halo {
+  position: absolute;
+  left: 0;
+  top: 0;
+  inset: auto;
+  width: 62px;
+  height: 62px;
+  border: 1px solid transparent;
+  border-radius: 50%;
+  transform: translate(-50%, -50%) scale(0.88);
+  pointer-events: none;
+}
+.planet-orb {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 40px;
+  height: 40px;
+  transform: translate(-50%, -50%);
+  overflow: hidden;
+}
+.planet-orb::after {
+  content: "";
+  position: absolute;
+  inset: -15%;
+  border-radius: 50%;
+  background: linear-gradient(118deg, transparent 30%, rgba(255, 255, 255, 0.04) 43%, rgba(255, 255, 255, 0.34) 51%, rgba(125, 211, 252, 0.13) 59%, transparent 72%);
+  transform: rotate(-22deg);
+  animation: planet-sheen 9s linear infinite;
+  pointer-events: none;
+}
+@keyframes planet-sheen {
+  from { transform: rotate(-22deg) translateX(-13%); }
+  to { transform: rotate(338deg) translateX(13%); }
+}
+.solar-planet.is-hovered .planet-orb,
+.solar-planet:focus-visible .planet-orb { transform: translate(-50%, -50%) scale(1.14); }
+.solar-planet:focus-visible .planet-orb { outline: 2px solid #E0F2FE; outline-offset: 4px; }
+.planet-saturn-ring { left: 0; top: 0; transform: translate(-50%, -50%) rotate(-18deg); }
+.planet-track-node,
+.planet-halo,
+.planet-saturn-ring,
+.planet-orb { transition: border-color 0.2s ease, box-shadow 0.2s ease, transform 0.2s ease; }
+
+.planet-card-float {
+  position: absolute;
+  left: 0;
+  top: 33px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+  min-width: 104px;
+  max-width: 172px;
+  padding: 6px 10px 6px;
+  border: 1px solid rgba(125, 211, 252, 0.25);
+  border-radius: 9px;
+  background: linear-gradient(145deg, rgba(10, 21, 40, 0.88), rgba(5, 12, 25, 0.76));
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  box-shadow: inset 0 1px rgba(255, 255, 255, 0.08), 0 8px 22px rgba(0, 0, 0, 0.34), 0 0 16px rgba(45, 139, 218, 0.08);
+  white-space: nowrap;
+  transform-origin: center top;
+  will-change: transform, opacity, filter;
+  pointer-events: none;
+}
+.planet-card-float::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 15%;
+  right: 15%;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, rgba(125, 211, 252, 0.72), transparent);
+}
+.planet-tether {
+  position: absolute;
+  left: 50%;
+  top: -14px;
+  width: 1px;
+  height: 14px;
+  background: linear-gradient(180deg, rgba(125, 211, 252, 0.04), rgba(125, 211, 252, 0.72));
+  box-shadow: 0 0 5px rgba(56, 189, 248, 0.62);
+}
+.planet-title { color: #F0F7FF; font-size: 12px; text-shadow: 0 1px 4px rgba(0, 0, 0, 0.9); }
+.planet-metric { display: block; color: #B7C8DD; font-size: 10px; }
+.solar-planet.is-open .planet-card-float,
+.solar-planet.is-minimized .planet-card-float { border-color: rgba(116, 235, 183, 0.54); }
+.solar-planet.is-hovered .planet-card-float,
+.solar-planet:focus-visible .planet-card-float {
+  border-color: rgba(181, 229, 255, 0.72);
+  background: rgba(8, 18, 34, 0.96);
+  box-shadow: inset 0 1px rgba(255, 255, 255, 0.12), 0 10px 28px rgba(0, 0, 0, 0.48), 0 0 18px rgba(45, 139, 218, 0.18);
+}
+[data-theme="light"] .planet-card-float {
+  border-color: rgba(55, 94, 145, 0.22);
+  background: linear-gradient(145deg, rgba(255, 255, 255, 0.94), rgba(239, 246, 255, 0.90));
+  box-shadow: inset 0 1px rgba(255, 255, 255, 0.95), 0 6px 17px rgba(29, 54, 91, 0.12);
+}
+[data-theme="light"] .planet-title { color: #17304D; text-shadow: none; }
+[data-theme="light"] .planet-metric { color: #526A86; }
+[data-theme="light"] .planet-tether { background: linear-gradient(180deg, rgba(42, 120, 175, 0.04), rgba(42, 120, 175, 0.58)); }
+[data-theme="light"] .planet-track-node { border-color: rgba(39, 116, 171, 0.38); box-shadow: 0 0 8px rgba(56, 142, 205, 0.22); }
+
+@keyframes halo-pulse {
+  0%, 100% { transform: translate(-50%, -50%) scale(1); opacity: 0.85; }
+  50% { transform: translate(-50%, -50%) scale(1.12); opacity: 1; }
+}
+
+.planet-orb-anchor .celestial-state-pill {
+  top: -31px;
+  left: 15px;
+  right: auto;
+}
+
+.celestial-state-pill { z-index: 5; }
+
+@media (max-width: 720px) {
+  .solar-sun { width: 134px; height: 134px; }
+  .sun-disc { width: 134px; height: 134px; }
+  .planet-card-float { min-width: 92px; padding: 5px 7px; }
+  .planet-card-float .planet-title { font-size: 10.5px; }
+  .planet-card-float .planet-metric { display: block; font-size: 9px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .planet-orb::after { animation: none; }
+}
+
+
+.solar-planet.is-hovered .planet-halo,
+.solar-planet.is-open .planet-halo,
+.solar-planet.is-minimized .planet-halo,
+.solar-planet:focus-visible .planet-halo {
+  opacity: 1;
+  transform: translate(-50%, -50%) scale(1);
+}
+.planet-card-float { pointer-events: auto; }
